@@ -50,7 +50,7 @@ wincan only needs *a candle supply*. `candled` is one; anything that speaks the 
 <td><img src="img/go.png" alt="the go-to box completing a ticker"><br>
 <sub><b>Go to any coin</b> with <code>g</code>: type a few letters, Tab completes, Enter goes.</sub></td>
 <td><img src="img/editor.png" alt="the position editor"><br>
-<sub><b>The position editor</b> (<code>e</code>): entry, amount (negative for a short), leverage, realized P&amp;L.</sub></td>
+<sub><b>The position editor</b> (<code>e</code>): amount, entry, leverage, realized P&amp;L, in the order of KuCoin's panel; the mode (LONG or SHORT, switched with <kbd>s</kbd>) is shown in it, and the side and leverage of the last position are offered again.</sub></td>
 </tr>
 </table>
 
@@ -62,7 +62,7 @@ wincan only needs *a candle supply*. `candled` is one; anything that speaks the 
 
 ### Features
 
-- **Chart**: candles with nine timeframes (1m 3m 5m 15m 30m 1h 4h 1d 1w), the last price, the high and low on show, Bollinger bands (20, 2), 9- and 200-period moving averages, volume candles.
+- **Chart**: candles with nine timeframes (1m 3m 5m 15m 30m 1h 4h 1d 1w), the last price, the high and low on show, Bollinger bands (20, 2), 9- and 200-period moving averages, volume candles, and the trailing stop (0.1 to 6.0 per cent) that would have paid most over the candles on show, or over the window ending at the candle under the mouse.
 - **Small and always there**: 300×175 pixels, no frame, always on top, never takes your keyboard until your mouse is over it, and gives it back when the mouse leaves. Tray icon and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> hide and show it. Snaps to the screen edges. Resizable from 75% to 400%.
 - **Full screen** on one key, restored to the exact place and size whatever ends it (Esc, another window, the tray, a display change).
 - **Positions**: profit or loss in dollars and per cent, leverage and realized P&L, a trade log (`%APPDATA%\wincan\trades.csv`).
@@ -130,10 +130,12 @@ Everything is TLS 1.2 or later, and **there is no fallback to plain HTTP**, in e
 |---|---|
 | ↑ ↓ | the timeframe |
 | ← → | the coin (`g` to go to one by name) |
-| `e` | the position editor (entry, amount, leverage, realized P&L); `x` closes the trade at the mark and logs it |
+| `e` | the position editor (the mode, long or short, amount, entry, leverage, realized P&L); `x` closes the trade at the mark and logs it |
 | `f` | full screen; again, or Esc, puts it back |
 | `+` `-` | the size of the window (in full screen, of the text) |
-| `t` | hide to the tray; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> shows or hides from anywhere |
+| `s` | long or short (the trailing stop is worked out for the side; a new position starts as it) |
+| `t` | the trailing stop line: with the mouse on a candle, switches between the window ending at it and the candles from it to the newest |
+| `m` | minimize: hide to the tray (the tray icon does the same with a click); <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> shows or hides from anywhere |
 | `q` | quit |
 | mouse | over the window it has the keyboard; click and drag moves it (snapping to the screen edges); the four dots at the bottom right toggle Bollinger, the 9 and 200 averages, and volume candles |
 

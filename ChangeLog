@@ -58,3 +58,8 @@
 2026-11-25  Release 1.1.1: documentation, an example writer and a test; no change in behaviour.
 2026-11-25  The release is one source tarball, .tar.gz: no .tar.xz (configure.ac without dist-xz).
 2026-11-25  Release 1.1.2: one Debian package (wincan) for the server and the Windows files; INSTALL restored (bootstrap no longer uses --force).
+2026-11-29  Best trailing stop per window (src/trail.h, tests/test_trail.c): shown at the top left, and for the window ending at the candle under the mouse; MAX_BARS 1200 in wincan and candled, 256 KiB reply buffer.  Release 1.2.0.
+2026-11-29  Position editor: long/short check box (Space), amount before entry, last side and leverage remembered (lastside, lastleverage); trailing stop for shorts.
+2026-11-29  The trailing stop line under the chart (larger, brighter, its own strip); s: the stop from the candle under the mouse to the newest.
+2026-11-29  s switches long and short (kept, lastside); t switches the trailing stop to from-here; t no longer hides the window to the tray.
+2026-11-29  Position editor: the mode (LONG or SHORT) is shown, s switches it there too; no Space check box.  m hides to the tray (was t).

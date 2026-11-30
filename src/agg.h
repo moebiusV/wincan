@@ -20,7 +20,7 @@
 #define REC_SIZE      30                /* frame: '{' + 28 bytes + '}' */
 #define REC_MS        100
 #define SERIES_CAP    600000          /* minutes kept: 416 days, enough for 60 weekly bars */
-#define MAX_BARS      500
+#define MAX_BARS      1200
 
 typedef struct { float o, h, l, c, v; unsigned char has, real; } Bar;      /* real: made from at least one candle with trades, not only forward-filled ones */
 

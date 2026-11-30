@@ -18,13 +18,14 @@
 #include <stdio.h>
 #include <ctype.h>
 #include "gomatch.h"
+#include "trail.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
 
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "1.1.2"
+#define PACKAGE_VERSION "1.2.0"
 #endif
 
 #define WM_DATA     (WM_APP + 1)
@@ -34,7 +35,8 @@
 #define ID_TRAY     1
 #define IDM_SHOW    100
 #define IDM_EXIT    101
-#define MAX_BARS    500
+#define MAX_BARS    1200                    /* what is kept per timeframe: the bars on show and three windows behind them */
+#define MAX_VIS     295                     /* the most candles shown: the 200-period average needs 200 more, and the server's old limit was 500 */
 #define MAX_PAIRS   512
 #define BASE_W      300
 #define BASE_H      175
@@ -81,7 +83,9 @@ static struct {
     int    active, dragging, editing, tracking, hidden;   /* editing: the position editor is open */
     POINT  drag_c0; RECT drag_r0;          /* a drag: where the cursor and the window were when the button went down */
     int    field_last;                    /* the box last edited: e resumes there (kept in the settings) */
-    int    field, fresh[4];                /* the box being typed in (0 entry price, 1 amount, 2 leverage, 3 realized P&L); a box's first key replaces what it held */
+    int    trail_from;                    /* t: with the mouse on a candle, the trailing stop is of the bars from that candle to the newest (not kept) */
+    int    last_short; double last_lev;   /* the mode, long or short (s switches it; kept in the settings), and the leverage of the last position entered, offered again for the next */
+    int    field, fresh[4];                /* the box being typed in (0 amount, 1 entry price, 2 leverage, 3 realized P&L); a box's first key replaces what it held */
     char   edit[4][32];
     int    cur[4];                         /* the caret of each box: left and right move it, a key goes in at it (a minus in front of a number, say) */
     int    go_on, go_cur, go_sel; char go_buf[24];     /* the 'g' box: a ticker typed with auto-complete; the caret in it; the suggestion chosen */
@@ -151,6 +155,8 @@ static void save_all(void)
     WritePrivateProfileStringA("wincan", "pair", A.pair, A.ini);
     WritePrivateProfileStringA("wincan", "tf", TFS[A.tf], A.ini);
     snprintf(b, sizeof b, "%d", A.scale); WritePrivateProfileStringA("wincan", "scale", b, A.ini);
+    WritePrivateProfileStringA("wincan", "lastside", A.last_short ? "short" : "long", A.ini);
+    if (A.last_lev > 0) { snprintf(b, sizeof b, "%.10g", A.last_lev); WritePrivateProfileStringA("wincan", "lastleverage", b, A.ini); }
     { char ef[8]; snprintf(ef, sizeof ef, "%d", A.field_last); WritePrivateProfileStringA("wincan", "editfield", ef, A.ini); }
     if (A.ip[0]) {                                              /* the server's address: used at once next time, without a lookup of its name (only for the same server setting) */
         char sv[200]; snprintf(sv, sizeof sv, "%s:%d", A.host, A.port);
@@ -648,8 +654,8 @@ static DWORD WINAPI worker(LPVOID arg)
         char pair[24], sig[24] = ""; int tf, bars, incremental = 0;
         EnterCriticalSection(&A.cs);
         snprintf(pair, sizeof pair, "%s", A.pair); tf = A.tf;
-        int vis0 = (cli_w() - 8) / 4; if (vis0 > MAX_BARS - 205) vis0 = MAX_BARS - 205;
-        bars = vis0 + 205; if (bars > MAX_BARS) bars = MAX_BARS; if (bars < 10) bars = 10;      /* what is shown, and 200 more for the longest average */
+        int vis0 = (cli_w() - 8) / 4; if (vis0 > MAX_VIS) vis0 = MAX_VIS;
+        bars = vis0 * 4; if (bars < vis0 + 205) bars = vis0 + 205; if (bars > MAX_BARS) bars = MAX_BARS; if (bars < 10) bars = 10;      /* what is shown, and 200 more for the longest average */
         int sl = find_slot(pair, tf);
         /* once the history is whole, a second's poll asks only for the last two bars and sends the signature it has: "unchanged" costs a few bytes */
         if (sl >= 0 && A.cache[sl].n >= 2 && A.cache[sl].complete && !A.cache[sl].need_full && A.cache[sl].sig[0]
@@ -921,7 +927,7 @@ static void paint(HDC dc, int W, int H)
     text(dc, fb, COL_TXT, U(6), U(2), buf, 0);
     int hdr_l = U(6) + text_w(dc, fb, buf), hdr_r = W - U(6);                    /* where the header's own text ends at the left, and begins at the right */
     if (n > 0) { fmt_price(price, buf, sizeof buf); text(dc, fp, COL_TXT, W - U(6), U(1), buf, 1); hdr_r = W - U(6) - text_w(dc, fp, buf); }
-    int top = U(22), bot = H - U(40);
+    int top = U(22), bot = H - U(55);                       /* under the chart: the trailing stop line, then the figures */
     lay_ok = 0;
     int hsel = -1;                                                  /* the heat bar under the mouse (side * 20 + i), when the mouse is in the strip */
     if (A.m_in && !A.dragging && A.my >= H && A.my < Hf) {
@@ -936,7 +942,7 @@ static void paint(HDC dc, int W, int H)
         /* the chart */
         int rpad = U(12);                                          /* black space at the right, to see the newest candle move */
         int vis = (W - U(8) - rpad) / 4;
-        if (vis > MAX_BARS - 205) { int span = W - U(8) - rpad, st; vis = MAX_BARS - 205; st = (span + vis - 1) / vis; vis = span / st; }      /* a wide screen: no more bars than the server sends less the 200 the long average needs, so each is wider (and fewer, to fill the width in whole pixels) */
+        if (vis > MAX_VIS) { int span = W - U(8) - rpad, st; vis = MAX_VIS; st = (span + vis - 1) / vis; vis = span / st; }      /* a wide screen: no more bars than the server sends less the 200 the long average needs, so each is wider (and fewer, to fill the width in whole pixels) */
         if (vis < 10) vis = 10;
         int dn = n < vis ? n : vis, base = n - dn;                      /* the bars shown are base .. n-1 */
         static double ma9[MAX_BARS], ma200[MAX_BARS], bbm[MAX_BARS], bbu[MAX_BARS], bbl[MAX_BARS];
@@ -1063,6 +1069,23 @@ static void paint(HDC dc, int W, int H)
         if (failed) text(dc, fs, COL_DOWN, U(5), top - U(1), "no connection: showing the last data", 0);          /* the chart stays, as it was */
         else if (age > 20000) { snprintf(buf, sizeof buf, "%d s old", (int)(age / 1000)); text(dc, fs, COL_ENTRY, U(5), top - U(1), buf, 0); }
         else if (!complete) text(dc, fs, COL_DIM, U(5), top - U(1), "history loading", 0);
+        if (dn >= 2) {                                       /* the best trailing stop, in a line of its own under the chart (the high and low labels cannot reach it): of the bars on show; with the mouse on a candle, of the as many bars ending at it; with s on, of the bars from that candle to the newest (history is kept for this) */
+            int from = base, to = n - 1, tsh = A.last_short, here = 0;
+            COLORREF tc = RGB(205, 212, 224); char tl[80];       /* a short's stop trails the lowest low, entered at the first candle's high */
+            if (sel >= 0 && A.trail_from) { from = sel; here = 1; tc = RGB(255, 255, 255); }
+            else if (sel >= 0) { from = sel - dn + 1; to = sel; tc = RGB(255, 255, 255); }
+            double tp = 0, tx = 0; int tk = from >= 0 && to > from ? trail_best(o, h, l, c, from, to, tsh, &tp, &tx) : 0;
+            const char *pre = tsh ? (here ? "short trail from here " : "short trail ") : (here ? "trail from here " : "trail ");
+            if (!tk) snprintf(tl, sizeof tl, "%s-", pre);
+            else if (tx > 0) snprintf(tl, sizeof tl, "%s%.1f%%  %+.2f%%  %.0f%% of max", pre, tk / 10.0, tp * 100, tp / tx * 100);
+            else snprintf(tl, sizeof tl, "%s%.1f%%  %+.2f%%", pre, tk / 10.0, tp * 100);
+            if (text_w(dc, fx, tl) > W - U(10)) {            /* too wide: the figures only */
+                if (!tk) snprintf(tl, sizeof tl, "-");
+                else if (tx > 0) snprintf(tl, sizeof tl, "%.1f%% %+.1f%% %.0f%%", tk / 10.0, tp * 100, tp / tx * 100);
+                else snprintf(tl, sizeof tl, "%.1f%% %+.1f%%", tk / 10.0, tp * 100);
+            }
+            text(dc, fx, tc, U(5), bot + U(1), tl, 0);
+        }
     }
 
     if (!A.go_on && hsel >= 0 && price > 0) {                    /* over a heat bar: its distance from the present price in per cent, and its price range (bar i is i to i+1 per cent from the price) */
@@ -1091,12 +1114,18 @@ static void paint(HDC dc, int W, int H)
     /* the footer: profit and loss */
     int fy = H - U(38);
     if (A.editing) {                                             /* the position editor: a panel over the lower part of the chart; Tab goes between the boxes */
-        static const char *LAB[4] = { "Entry price", "Amount (- short)", "Leverage (x)", "Realized P&L ($)" };
-        int y0 = H - U(98);
+        static const char *LAB[4] = { "Amount", "Entry price", "Leverage (x)", "Realized P&L ($)" };      /* the order of KuCoin's panel */
+        int y0 = H - U(117);
         rect(dc, 0, y0, W, H, RGB(20, 25, 33));
         { HPEN pn = CreatePen(PS_SOLID, 1, RGB(70, 80, 95)); HGDIOBJ op = SelectObject(dc, pn); MoveToEx(dc, 0, y0, NULL); LineTo(dc, W, y0); SelectObject(dc, op); DeleteObject(pn); }
+        {                                                              /* the mode, long or short, always in view (s switches it, here as everywhere) */
+            int ry = y0 + U(4);
+            text(dc, fn, COL_DIM, U(8), ry + U(1), "Side", 0);
+            text(dc, fb, A.last_short ? COL_DOWN : COL_UP, U(118), ry, A.last_short ? "SHORT" : "LONG", 0);
+            text(dc, fs, COL_DIM, U(118) + text_w(dc, fb, "SHORT") + U(8), ry + U(3), "s: switch", 0);
+        }
         for (int k = 0; k < 4; k++) {
-            int ry = y0 + U(4) + k * U(19);
+            int ry = y0 + U(4) + (k + 1) * U(19);
             text(dc, fn, k == A.field ? COL_ENTRY : COL_DIM, U(8), ry + U(1), LAB[k], 0);
             int bx0 = U(118), bx1 = W - U(10);
             rect(dc, bx0, ry, bx1, ry + U(17), k == A.field ? RGB(40, 48, 60) : RGB(28, 34, 43));
@@ -1108,7 +1137,7 @@ static void paint(HDC dc, int W, int H)
                 SelectObject(dc, of); rect(dc, bx0 + U(4) + sz.cx, ry + U(2), bx0 + U(4) + sz.cx + 1, ry + U(15), COL_ENTRY);
             }
         }
-        text(dc, fs, COL_DIM, U(8), y0 + U(4) + 4 * U(19) + U(2), "Tab: next  arrows: move  Enter or mouse out: done  Esc: cancel", 0);
+        text(dc, fs, COL_DIM, U(8), y0 + U(4) + 5 * U(19) + U(2), "Tab: next  s: long/short  Enter: done  Esc: cancel", 0);
     } else if (A.go_on) {                                        /* the 'g' box: a ticker with auto-complete; Tab completes, Up and Down choose, Enter goes */
         int y0 = H - U(98), m[5], nm = go_matches(m);
         rect(dc, 0, y0, W, H, RGB(20, 25, 33));
@@ -1352,9 +1381,12 @@ static void open_editor(void)
     A.editing = 1; A.field = A.field_last >= 0 && A.field_last < 4 ? A.field_last : 0;     /* resume where the last edit was */
     for (int k = 0; k < 4; k++) { A.fresh[k] = 1; A.edit[k][0] = 0; }
     A.go_on = 0;
-    if (p->entry > 0) snprintf(A.edit[0], sizeof A.edit[0], "%.10g", p->entry);
-    if (p->size != 0) snprintf(A.edit[1], sizeof A.edit[1], "%.10g", p->size);
+    int open_pos = p->entry > 0 && p->size != 0;
+    if (open_pos) A.last_short = p->size < 0;                    /* editing a position: the mode is its side; a new one starts in the mode as it is */
+    if (p->size != 0) snprintf(A.edit[0], sizeof A.edit[0], "%.10g", fabs(p->size));
+    if (p->entry > 0) snprintf(A.edit[1], sizeof A.edit[1], "%.10g", p->entry);
     if (p->leverage > 0) snprintf(A.edit[2], sizeof A.edit[2], "%.10g", p->leverage);
+    else if (!open_pos && A.last_lev > 0) snprintf(A.edit[2], sizeof A.edit[2], "%.10g", A.last_lev);      /* the leverage of the last position, offered again */
     if (p->realized != 0) snprintf(A.edit[3], sizeof A.edit[3], "%.10g", p->realized);
     for (int k = 0; k < 4; k++) A.cur[k] = (int)strlen(A.edit[k]);
     InvalidateRect(A.hwnd, NULL, FALSE);
@@ -1377,12 +1409,14 @@ static void commit_edit(void)                     /* Enter, or the mouse leaving
 {
     Position *p = cur_pos();
     int had = p->entry > 0 && p->size != 0;
-    if (A.edit[0][0]) { double v = strtod(A.edit[0], NULL); p->entry = v > 0 ? v : 0; }
-    if (A.edit[1][0]) p->size = strtod(A.edit[1], NULL);
+    if (A.edit[1][0]) { double v = strtod(A.edit[1], NULL); p->entry = v > 0 ? v : 0; }
+    if (A.edit[0][0]) { double v = strtod(A.edit[0], NULL); if (v < 0) A.last_short = 1; p->size = A.last_short ? -fabs(v) : fabs(v); }      /* a minus in the amount still means short */
+    else if (p->size != 0) p->size = A.last_short ? -fabs(p->size) : fabs(p->size);
     if (A.edit[2][0]) { double v = strtod(A.edit[2], NULL); p->leverage = v > 0 ? v : 0; }
     if (A.edit[3][0]) p->realized = strtod(A.edit[3], NULL);
     if (!(p->entry > 0 && p->size != 0)) { memset(p, 0, sizeof *p); }
     else if (!had || p->opened <= 0) { p->opened = (long long)time(NULL); p->have_range = 0; }      /* a new position starts now; correcting one keeps its time */
+    if (p->entry > 0 && p->size != 0) { A.last_short = p->size < 0; if (p->leverage > 0) A.last_lev = p->leverage; save_all(); }      /* the next position starts like this one */
     save_pos(A.pair, p);
     A.editing = 0;
     InvalidateRect(A.hwnd, NULL, FALSE);
@@ -1613,6 +1647,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
             char *e = A.edit[A.field]; int n = (int)strlen(e), *cu = &A.cur[A.field];
             if (w == '\r') { commit_edit(); return 0; }
             else if (w == '\t') { A.field = (A.field + 1) % 4; A.field_last = A.field; }
+            else if (w == 's' || w == 'S') A.last_short = !A.last_short;                 /* long or short, as outside the editor */
             else if (w == '\b') { A.fresh[A.field] = 0; if (*cu > 0) { memmove(e + *cu - 1, e + *cu, (size_t)(n - *cu + 1)); (*cu)--; } }
             else if ((w >= '0' && w <= '9') || w == '.' || w == '-' || w == ',') {
                 if (A.fresh[A.field]) { e[0] = 0; n = 0; *cu = 0; A.fresh[A.field] = 0; }      /* the first key replaces what the box held */
@@ -1625,8 +1660,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         case 'q': case 'Q': quit_app(); break;
         case 'x': case 'X': { Position *p = cur_pos(); if (p->entry > 0 && p->size != 0) { A.close_req = 1; wake(); } break; }       /* close the trade at the mark, and log it */
         case 'e': case 'E': open_editor(); break;
+        case 's': case 'S': A.last_short = !A.last_short; save_all(); InvalidateRect(h, NULL, FALSE); break;       /* long or short: for the trailing stop, and the side a new position starts with */
         case 'g': case 'G': A.go_on = 1; A.go_buf[0] = 0; A.go_cur = 0; A.go_sel = 0; InvalidateRect(h, NULL, FALSE); break;       /* go straight to a ticker */
-        case 't': case 'T': show_hide(0); break;
+        case 'm': case 'M': show_hide(0); break;                                  /* minimize: hide to the tray */
+        case 't': case 'T': A.trail_from = !A.trail_from; InvalidateRect(h, NULL, FALSE); break;       /* the trailing stop from the candle under the mouse, or of the window ending at it */
         case 'f': case 'F': set_full(!A.full); break;
         case '+': case '=': if (A.full) { if (A.fscale < 400) { A.fscale += 25; InvalidateRect(h, NULL, FALSE); save_all(); } } else if (A.scale < 400) { A.scale += 25; resize_window(); save_all(); wake(); } break;
         case '-': if (A.full) { if (A.fscale > 75) { A.fscale -= 25; InvalidateRect(h, NULL, FALSE); save_all(); } } else if (A.scale > 75) { A.scale -= 25; resize_window(); save_all(); wake(); } break;
@@ -1681,6 +1718,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     { char sv[200], pf[200], pn[100] = ""; snprintf(sv, sizeof sv, "%s:%d", A.host, A.port);
       GetPrivateProfileStringA("wincan", "server_pin_for", "", pf, sizeof pf, A.ini); GetPrivateProfileStringA("wincan", "server_pin", "", pn, sizeof pn, A.ini);
       if (!strcmp(pf, sv) && norm_fp(pn, A.pin)) snprintf(A.pin_for, sizeof A.pin_for, "%s", pf); else A.pin[0] = 0; }
+    { char sd[16] = "", lv[32] = ""; GetPrivateProfileStringA("wincan", "lastside", "long", sd, sizeof sd, A.ini); A.last_short = !_stricmp(sd, "short");
+      GetPrivateProfileStringA("wincan", "lastleverage", "", lv, sizeof lv, A.ini); A.last_lev = strtod(lv, NULL); if (!(A.last_lev > 0)) A.last_lev = 0; }
     A.field_last = GetPrivateProfileIntA("wincan", "editfield", 0, A.ini); A.ind[0] = GetPrivateProfileIntA("wincan", "bollinger", 1, A.ini); A.ind[1] = GetPrivateProfileIntA("wincan", "ma9", 1, A.ini); A.ind[2] = GetPrivateProfileIntA("wincan", "ma200", 1, A.ini); A.ind[3] = GetPrivateProfileIntA("wincan", "volcandles", 0, A.ini); A.hover = -1;
     A.scale = GetPrivateProfileIntA("wincan", "scale", 100, A.ini); if (A.scale < 75 || A.scale > 400) A.scale = 100;
     A.fscale = GetPrivateProfileIntA("wincan", "fullscale", 200, A.ini); if (A.fscale < 75 || A.fscale > 400) A.fscale = 200;
@@ -1761,7 +1800,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     RECT wa; SystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
     A.active = A.shot_active;
     if (A.shot_go) A.go_on = 1;
-    if (A.shot_editor) { A.editing = 1; A.field = 2; snprintf(A.edit[0], sizeof A.edit[0], "61000"); snprintf(A.edit[1], sizeof A.edit[1], "0.5"); snprintf(A.edit[2], sizeof A.edit[2], "10"); snprintf(A.edit[3], sizeof A.edit[3], "-12.5"); }
+    if (A.shot_editor) { A.editing = 1; A.field = 2; snprintf(A.edit[0], sizeof A.edit[0], "0.5"); snprintf(A.edit[1], sizeof A.edit[1], "61000"); snprintf(A.edit[2], sizeof A.edit[2], "10"); snprintf(A.edit[3], sizeof A.edit[3], "-12.5"); }
     int W = win_w(), H = win_h();
     /* the first time, the top left corner of the screen; a saved place is kept if a good part of the window can be seen on a screen (all the monitors count) */
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN), vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);

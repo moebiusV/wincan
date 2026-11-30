@@ -19,14 +19,16 @@ libcandledconf_a_SOURCES = src/candled_conf.c src/candled_conf.h src/hbnf_conf.c
 libcandledconf_a_CFLAGS = $(AM_CFLAGS) -Wno-missing-field-initializers
 
 # ---------------------------------------------------------------- tests
-check_PROGRAMS = test_agg test_heat test_go test_conf
+check_PROGRAMS = test_agg test_heat test_go test_trail test_conf
 test_agg_SOURCES = tests/test_agg.c src/agg.c src/agg.h
 test_heat_SOURCES = tests/test_heat.c src/heat.c src/heat.h
 test_go_SOURCES = tests/test_go.c src/gomatch.h
+test_trail_SOURCES = tests/test_trail.c src/trail.h
+test_trail_LDADD = -lm
 test_conf_SOURCES = tests/test_conf.c
 test_conf_LDADD = libcandledconf.a
 
-TESTS = test_agg test_heat test_go test_conf tests/test_tls.sh tests/test_formats.sh tests/no-private.sh
+TESTS = test_agg test_heat test_go test_trail test_conf tests/test_tls.sh tests/test_formats.sh tests/no-private.sh
 AM_TESTS_ENVIRONMENT = srcdir='$(srcdir)'; export srcdir; CANDLED='$(abs_builddir)/candled'; export CANDLED;
 dist_check_SCRIPTS = tests/test_tls.sh tests/test_formats.sh tests/no-private.sh
 
@@ -35,7 +37,7 @@ WINCFLAGS = -O2 -std=gnu11 -Wall -Wextra
 WINLIBS = -lgdi32 -lwinhttp -lshell32 -luser32 -lws2_32 -lcrypt32 -lbcrypt -lncrypt
 
 if BUILD_WINCAN
-wincan.exe: $(srcdir)/src/wincan.c $(srcdir)/src/gomatch.h Makefile
+wincan.exe: $(srcdir)/src/wincan.c $(srcdir)/src/gomatch.h $(srcdir)/src/trail.h Makefile
 	$(AM_V_CCLD)$(WINCC) $(WINCFLAGS) -DPACKAGE_VERSION='"$(PACKAGE_VERSION)"' -mwindows -o $@ $(srcdir)/src/wincan.c $(WINLIBS)
 
 all-local: wincan.exe

@@ -563,8 +563,8 @@ static void *serve(void *arg)
         }
     }
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    char *body = malloc(64 * 1024); Out *out = malloc(sizeof *out);
-    if (body && out) while (handle(fd, body, 64 * 1024, out)) ;
+    char *body = malloc(256 * 1024); Out *out = malloc(sizeof *out);
+    if (body && out) while (handle(fd, body, 256 * 1024, out)) ;
     free(body); free(out);
 done:
     if (conn_ssl) { SSL_shutdown(conn_ssl); SSL_free(conn_ssl); conn_ssl = NULL; }

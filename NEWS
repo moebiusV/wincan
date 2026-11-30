@@ -1,3 +1,13 @@
+wincan 1.2.0 (2026-11-29)
+  The chart shows which trailing stop (0.1 to 6.0 per cent in steps of 0.1) would have paid most over the candles on show, for a long entered at the low of the
+  first candle: the stop, its profit and the share of the entry-to-high move it kept.  With the mouse on a candle it is the same for the as many candles ending
+  at that candle.  For this the client keeps three screens of history behind the one on show, and candled sends up to 1200 candles (was 500): wincan and candled
+  are upgraded together (an older candled still works, with less history).  See the Trailing stop section of wincan(1).
+  The trailing stop has a line of its own under the chart, in a larger and brighter type; t switches it to the candles from the one under the mouse to the newest, and s switches long and short.  Hiding to the tray is m (was t)
+  (the tray icon and Ctrl+Alt+C still work).
+  The trailing stop works for shorts too (entered at the first candle's high).  The position editor shows the mode, long or short (s switches it), asks for the amount
+  before the entry price as KuCoin does, and offers the side and leverage of the last position again.
+
 wincan 1.1.2 (2026-11-25)
   The Debian packages are one package, wincan, holding the server and the Windows files (the PowerShell installer, for WSL2); it replaces candled and
   wincan-windows.  The release has one source tarball (.tar.gz).  INSTALL is the wincan installation guide again: ./bootstrap had replaced it with the generic

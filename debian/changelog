@@ -1,3 +1,12 @@
+wincan (1.2.0-1) unstable; urgency=medium
+
+  * The chart shows the best trailing stop (0.1 to 6.0 per cent) over the
+    candles on show, and over the window ending at the candle under the mouse.
+  * candled sends up to 1200 candles (was 500); wincan keeps three screens
+    of history.
+
+ -- David Walther <david@clearbrookdistillery.com>  Sun, 29 Nov 2026 12:00:00 -0800
+
 wincan (1.1.2-1) unstable; urgency=medium
 
   * One package, wincan, with the server and the Windows files; it replaces

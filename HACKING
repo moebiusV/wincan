@@ -10,6 +10,7 @@ Layout
   src/candled_conf.c   the parser of candled.conf (GENERATED, see below) and src/hbnf_conf.{c,h}, its runtime
   src/wincan.c         the Windows window: GDI drawing, WinHTTP, the key in the certificate store
   src/gomatch.h        the matching of the 'g' go-to box
+  src/trail.h          the best trailing stop of a stretch of candles (tested by tests/test_trail.c)
   grammars/            candled.hbnf, the grammar of candled.conf
   windows/             the PowerShell installer; linux/ the installer of the daemon; debian/ and contrib/ packaging
   tests/               unit tests (C) and the end-to-end TLS test (sh, with curl and openssl)
