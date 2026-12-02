@@ -7,6 +7,8 @@ description: A Windows GUI and a Linux server to view your stock and crypto char
 
 # wincan
 
+*for the men who stare at <s>goats</s> candles*
+
 **A Windows GUI and a Linux server to view your stock and crypto charts in real time, and see your win/loss as it happens.**<br>
 The chart is a small frameless window that stays on top of your desktop, or **full screen** at the press of `f` (and back exactly where it was). It is **keyboard driven**, and built for speed, responsiveness and good feel, with mouse input adding tasteful enhancements and never getting in the way (it takes the keyboard when you point at it, the pointer snaps to a candle and locks onto a line). The server is yours, and the two talk over an encrypted, key-authenticated connection.
 
