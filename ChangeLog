@@ -64,3 +64,4 @@
 2026-11-29  s switches long and short (kept, lastside); t switches the trailing stop to from-here; t no longer hides the window to the tray.
 2026-11-29  Position editor: the mode (LONG or SHORT) is shown, s switches it there too; no Space check box.  m hides to the tray (was t).
 2026-12-02  Tagline: "for the men who stare at goats candles", goats struck out (README.md, README, wincan.1).
+2026-12-02  configure and the other generated build files (Makefile.in, aclocal.m4, config.h.in, build-aux/) are committed: a checkout builds without ./bootstrap; AM_MAINTAINER_MODE stops make remaking them from a clone's file times; run ./bootstrap after changing configure.ac or Makefile.am.

@@ -1,5 +1,5 @@
 dnl configure.ac -- wincan: candled, the candle server for Linux, and wincan.exe, the candle window for Windows.
-dnl Process with `./bootstrap` (autoreconf); a release tarball already has the configure script.
+dnl Process with `./bootstrap` (autoreconf); the configure script it makes is committed, and a release tarball has it too.
 
 AC_PREREQ([2.69])
 AC_INIT([wincan], [1.2.0], [https://github.com/moebiusV/wincan/issues], [wincan], [https://github.com/moebiusV/wincan])
@@ -9,6 +9,9 @@ AC_CONFIG_MACRO_DIRS([m4])
 AC_CONFIG_HEADERS([config.h])
 AM_INIT_AUTOMAKE([1.13 gnu -Wall -Wno-portability subdir-objects tar-pax])
 AM_SILENT_RULES([yes])
+dnl configure and the Makefile.in are committed: make does not remake them (a clone's file times would make it try,
+dnl and fail where autotools are missing); after changing configure.ac or Makefile.am run ./bootstrap
+AM_MAINTAINER_MODE
 
 AC_USE_SYSTEM_EXTENSIONS
 AC_PROG_CC

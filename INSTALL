@@ -39,7 +39,7 @@ it only if it is still the sample.  The usual targets: all check install install
 distcheck clean distclean.  ./configure --help lists the rest (the standard GNU options: --bindir, --mandir, DESTDIR
 for a staged install, VPATH builds, and so on).
 
-From a checkout of the repository: ./bootstrap first (needs autoconf and automake; HACKING).
+A checkout of the repository builds the same way: configure is committed (./bootstrap remakes it; HACKING).
 
 The window, on Windows
 ----------------------
