@@ -1,3 +1,10 @@
+Unreleased
+  candled run by a user follows the XDG Base Directory rules: its configuration and key in $XDG_CONFIG_HOME/candled
+  (~/.config/candled), its candles in $XDG_DATA_HOME/candled (~/.local/share/candled).  Root, and a user with no configuration of
+  their own on a system that has one, use /etc/candled and /var/lib/candled as before.  install-candled.sh --user installs there and
+  moves an older per-user install (~/.config/candled.conf, ~/.local/var/lib/candled).  candled(8) has ENVIRONMENT and FILES for
+  both; wincan(1) lists all its files.
+
 wincan 1.2.0 (2026-11-29)
   The chart shows which trailing stop (0.1 to 6.0 per cent in steps of 0.1) would have paid most over the candles on show, for a long entered at the low of the
   first candle: the stop, its profit and the share of the entry-to-high move it kept.  With the mouse on a candle it is the same for the as many candles ending

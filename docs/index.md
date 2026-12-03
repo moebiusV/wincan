@@ -145,7 +145,8 @@ The settings are in `%APPDATA%\wincan\wincan.ini`; see [wincan(1)](https://githu
 
 ## Configuring candled
 
-`/etc/candled.conf`, in [obconf](https://github.com/moebiusV/hbnf/blob/main/obconf.md) notation; the defaults are safe:
+`/etc/candled.conf` (for a per-user install, `~/.config/candled/candled.conf`, and the candles in `~/.local/share/candled`:
+the XDG directories), in [obconf](https://github.com/moebiusV/hbnf/blob/main/obconf.md) notation; the defaults are safe:
 
 ```
 listen 127.0.0.1

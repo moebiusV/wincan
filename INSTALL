@@ -21,7 +21,8 @@ Then the usual:
 The installer script does all of that and the rest (the service user, the server's key, the service):
 
     sudo sh linux/install-candled.sh            # system-wide: /usr/local, a candled user, a service
-    sh linux/install-candled.sh --user          # for you only, under ~/.local, no root
+    sh linux/install-candled.sh --user          # for you only, no root: ~/.local/sbin, ~/.config/candled,
+                                                # ~/.local/share/candled (the XDG directories)
     sudo sh linux/install-candled.sh --uninstall [--purge]
 
 It starts the service with systemd, or OpenRC on Alpine; on WSL2 without systemd it says how to start candled
@@ -34,8 +35,8 @@ written but not tested.
 
 configure options of note:  --prefix, --sysconfdir (default /usr/local/etc; the packages use /etc), --localstatedir,
 --with-systemdsystemunitdir=DIR (install the unit there), --disable-windows (do not build wincan.exe), WINCC=...
-(the MinGW-w64 compiler).  make install installs candled.conf in sysconfdir if there is none; make uninstall removes
-it only if it is still the sample.  The usual targets: all check install install-strip uninstall installcheck dist
+(the MinGW-w64 compiler).  make install installs candled.conf in sysconfdir if there is none (make install candledconf=FILE
+candledconfdir=DIR puts it and the key directory elsewhere); make uninstall removes it only if it is still the sample.  The usual targets: all check install install-strip uninstall installcheck dist
 distcheck clean distclean.  ./configure --help lists the rest (the standard GNU options: --bindir, --mandir, DESTDIR
 for a staged install, VPATH builds, and so on).
 

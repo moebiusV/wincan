@@ -18,6 +18,11 @@ noinst_LIBRARIES = libcandledconf.a
 libcandledconf_a_SOURCES = src/candled_conf.c src/candled_conf.h src/hbnf_conf.c src/hbnf_conf.h
 libcandledconf_a_CFLAGS = $(AM_CFLAGS) -Wno-missing-field-initializers
 
+# where make install puts the sample configuration and the key directory: the system's by default; a per-user install
+# names the XDG ones (linux/install-candled.sh --user: make install candledconf=... candledconfdir=...)
+candledconf = $(sysconfdir)/candled.conf
+candledconfdir = $(sysconfdir)/candled
+
 # ---------------------------------------------------------------- tests
 check_PROGRAMS = test_agg test_heat test_go test_trail test_conf
 test_agg_SOURCES = tests/test_agg.c src/agg.c src/agg.h
@@ -52,19 +57,19 @@ install-data-hook:
 	@if test -f '$(DESTDIR)$(windowsdir)/wincan.exe'; then \
 	  cd '$(DESTDIR)$(windowsdir)' && sha256sum wincan.exe install.ps1 uninstall.ps1 install.cmd > SHA256SUMS; \
 	fi
-	$(MKDIR_P) '$(DESTDIR)$(sysconfdir)/candled'
-	@if test ! -f '$(DESTDIR)$(sysconfdir)/candled.conf'; then \
-	  echo "$(INSTALL_DATA) contrib/candled.conf.sample $(DESTDIR)$(sysconfdir)/candled.conf"; \
-	  $(INSTALL_DATA) '$(srcdir)/contrib/candled.conf.sample' '$(DESTDIR)$(sysconfdir)/candled.conf'; \
+	$(MKDIR_P) '$(DESTDIR)$(candledconfdir)'
+	@if test ! -f '$(DESTDIR)$(candledconf)'; then \
+	  echo "$(INSTALL_DATA) contrib/candled.conf.sample $(DESTDIR)$(candledconf)"; \
+	  $(INSTALL_DATA) '$(srcdir)/contrib/candled.conf.sample' '$(DESTDIR)$(candledconf)'; \
 	fi
 
 # a configuration the administrator has changed stays; an unchanged one goes with the program
 uninstall-hook:
 	rm -f '$(DESTDIR)$(windowsdir)/SHA256SUMS'
-	@if cmp -s '$(srcdir)/contrib/candled.conf.sample' '$(DESTDIR)$(sysconfdir)/candled.conf'; then \
-	  rm -f '$(DESTDIR)$(sysconfdir)/candled.conf'; \
+	@if cmp -s '$(srcdir)/contrib/candled.conf.sample' '$(DESTDIR)$(candledconf)'; then \
+	  rm -f '$(DESTDIR)$(candledconf)'; \
 	fi
-	-rmdir '$(DESTDIR)$(sysconfdir)/candled' 2>/dev/null
+	-rmdir '$(DESTDIR)$(candledconfdir)' 2>/dev/null
 	-rmdir '$(DESTDIR)$(windowsdir)' 2>/dev/null
 	-rmdir '$(DESTDIR)$(pkgdatadir)' 2>/dev/null
 

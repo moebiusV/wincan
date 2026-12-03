@@ -41,7 +41,7 @@ appended.  The timeframes 1m 3m 5m 15m 30m 1h 4h 1d 1w are made from the minute 
 .SH OPTIONS
 .TP
 .BI \-\-dir " DIR"
-the directory of the .bin files (default: \fIcandles\fR in the state directory, /var/lib/candled/candles in a packaged install).
+the directory of the .bin files (default: see FILES).
 .TP
 .BI \-\-db " FILE"
 a SQLite database with a table or view
@@ -161,22 +161,61 @@ A client that connects without a certificate, or with one that is not on the lis
 Plain HTTP, which has no keys, is only for a loopback address unless
 .B insecure
 is said.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+a user's configuration directory; default
+.IR ~/.config .
+.TP
+.B XDG_DATA_HOME
+a user's data directory; default
+.IR ~/.local/share .
+.TP
+.B HOME
+the user's home, for the defaults.
+.PP
+A value that is not an absolute path is ignored, as the XDG Base Directory Specification says.
 .SH FILES
+Run by root, or by a user who has no configuration of their own while the system has one, candled uses the
+system's files; otherwise the user's.  An option, or a directive of the configuration, overrides any of them.
+.PP
+The system's (the directories candled was built with: configure
+.B \-\-sysconfdir
+and
+.BR \-\-localstatedir ):
 .TP
 .I /etc/candled.conf
-the configuration, see
+configuration; see
 .BR candled.conf (5).
 .TP
-.I /etc/candled/server.crt, server.key
-the server's certificate and private key.
+.I /etc/candled/server.crt
+the server's certificate.
+.TP
+.I /etc/candled/server.key
+its private key, mode 0600.
 .TP
 .I /etc/candled/authorized\-clients
-the fingerprints of the clients that are let in.
+fingerprints of the clients let in.
 .TP
-.I /var/lib/candled/
-the usual place for the candle files.
+.I /var/lib/candled/candles/
+the candle files.
 .PP
-(The directories are those of the system configuration and state directories that candled was built with.)
+A user's:
+.TP
+.I $XDG_CONFIG_HOME/candled/candled.conf
+configuration.
+.TP
+.I $XDG_CONFIG_HOME/candled/server.crt
+.PD 0
+.TP
+.I $XDG_CONFIG_HOME/candled/server.key
+.TP
+.I $XDG_CONFIG_HOME/candled/authorized\-clients
+.PD
+as above.
+.TP
+.I $XDG_DATA_HOME/candled/candles/
+the candle files.
 .SH HEAT DATABASE
 .B \-\-heat\-db
 names a read\-only SQLite database that holds what the heat strip of wincan shows; whatever builds it is not part of this package.  The symbols are the exchange's futures contracts, named like \fBZECUSDTM\fR (BTC is \fBXBTUSDTM\fR).  The tables are:

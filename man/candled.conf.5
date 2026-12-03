@@ -3,10 +3,22 @@
 candled.conf \- configuration file of candled
 .SH DESCRIPTION
 .BR candled (8)
-reads its settings from this file, by default
+reads its settings from the file named with
+.BR \-\-config ,
+or else from
+.I $XDG_CONFIG_HOME/candled/candled.conf
+(a user's) or
 .I /etc/candled.conf
-(the system configuration directory it was built with) if there is one, or the file named with
-.BR \-\-config .
+(the system's), if there is one: FILES in
+.BR candled (8)
+says which.  Below, CONFDIR is
+.I /etc/candled
+or
+.IR $XDG_CONFIG_HOME/candled ,
+and DATADIR
+.I /var/lib/candled
+or
+.IR $XDG_DATA_HOME/candled .
 An option of the command line overrides the file; a setting that neither gives has the default below.
 .PP
 The notation is that of
@@ -48,23 +60,22 @@ allow plain HTTP (\fBtls no\fR) on an address that is not a loopback address.  W
 the server's certificate and private key, PEM; made by
 .BR "candled \-\-gen\-cert" .
 Default
-.I /etc/candled/server.crt
+.I CONFDIR/server.crt
 and
-.IR /etc/candled/server.key .
+.IR CONFDIR/server.key .
 .TP
 .BI authorized " FILE"
 the file of the fingerprints of the clients that are let in; one on a line, with notes after a
 .BR # .
 Default
-.IR /etc/candled/authorized\-clients .
+.IR CONFDIR/authorized\-clients .
 .TP
 .BI authorize " SHA256:HEX"
 a client let in by the file itself: the SHA\-256 fingerprint of its certificate, \fBSHA256:\fR and 64 hexadecimal digits.  May be repeated.
 .TP
 .BI candles " DIR"
 the directory of the collector's NAME.bin files.  Default
-.I /var/lib/candled/candles
-(the state directory it was built with).
+.IR DATADIR/candles .
 .TP
 .BI backfill " DIR"
 a second directory of .bin files, for the time before the first has data.
@@ -98,6 +109,10 @@ authorize "SHA256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
 .fi
 .SH FILES
 .I /etc/candled.conf
+.br
+.I $XDG_CONFIG_HOME/candled/candled.conf
+(default
+.IR ~/.config/candled/candled.conf )
 .br
 .I /usr/share/doc/wincan/examples/candled.conf.sample
 (a commented sample; the installed one is a copy of it)

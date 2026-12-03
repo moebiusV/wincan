@@ -593,7 +593,8 @@ static void usage(FILE *f)
 "Serve candles, as JSON, from a collector's files, to wincan and other clients.\n"
 "\n"
 "The settings come from the configuration file (candled.conf(5)); an option overrides it.\n"
-"  -c, --config=FILE        the configuration file (default " SYSCONFDIR "/candled.conf, if there is one)\n"
+"  -c, --config=FILE        the configuration file (default ~/.config/candled/candled.conf\n"
+"                           or " SYSCONFDIR "/candled.conf, if there is one: FILES in candled(8))\n"
 "  -t, --check-config       read the configuration, say whether it is good, and exit\n"
 "      --dir=DIR            the directory of the collector's .bin files\n"
 "      --backfill=DIR       a second directory of .bin files, for the time before --dir has data\n"
@@ -636,6 +637,21 @@ static void version(void)
 static int is_loopback(const char *a) { return !strncmp(a, "127.", 4); }
 static char *joined(const char *dir_, const char *name) { size_t n = strlen(dir_) + strlen(name) + 2; char *r = malloc(n); if (r) snprintf(r, n, "%s/%s", dir_, name); return r; }
 
+/* $VAR/candled, or $HOME/DFLT/candled if VAR is unset or not absolute (the XDG Base Directory rules); NULL without a home */
+static char *xdg_dir(const char *var, const char *dflt)
+{
+    const char *v = getenv(var), *h = getenv("HOME");
+    char *b, *r;
+
+    if (v && v[0] == '/')
+        return joined(v, "candled");
+    if (!h || h[0] != '/' || !(b = joined(h, dflt)))
+        return NULL;
+    r = joined(b, "candled");
+    free(b);
+    return r;
+}
+
 int main(int argc, char **argv)
 {
     enum { O_DIR = 256, O_BACKFILL, O_DB, O_LIVE, O_HEAT, O_OFFICIAL, O_BIND, O_PORT, O_NOTLS, O_INSECURE, O_CERT, O_KEY, O_AUTHORIZED,
@@ -671,16 +687,28 @@ int main(int argc, char **argv)
     }
     if (optind < argc) { fprintf(stderr, "candled: unexpected argument %s\nTry 'candled --help' for more information.\n", argv[optind]); return 2; }
 
+    /* where the files are when nothing names them (candled(8), FILES): the user's, by the XDG rules, unless candled runs as
+     * root, or the user has no configuration and the system has one; then the system's */
+    char *confdir, *datadir, *dflt;
+    {   char *uc = xdg_dir("XDG_CONFIG_HOME", ".config"), *ud = xdg_dir("XDG_DATA_HOME", ".local/share");
+        char *ucf = uc ? joined(uc, "candled.conf") : NULL, *scf = joined(SYSCONFDIR, "candled.conf");
+
+        if (geteuid() != 0 && ucf && ud && (access(ucf, F_OK) == 0 || access(scf, F_OK) != 0)) {
+            confdir = uc; datadir = ud; dflt = ucf; free(scf);
+        } else {
+            confdir = joined(SYSCONFDIR, "candled"); datadir = strdup(STATEDIR); dflt = scf; free(uc); free(ud); free(ucf);
+        }
+        if (!confdir || !datadir || !dflt) { fputs("candled: out of memory\n", stderr); return 1; }
+    }
     /* the configuration file: the one named, which must be there, or the default one if there is one */
-    {   char *dflt = joined(SYSCONFDIR, "candled.conf");
-        const char *path = cfgpath ? cfgpath : dflt;
-        if (cfgpath || (dflt && access(dflt, R_OK) == 0)) {
+    {   const char *path = cfgpath ? cfgpath : dflt;
+        if (cfgpath || access(dflt, R_OK) == 0) {
             if (candled_conf_parse(path, &cf) != 0) { fprintf(stderr, "candled: %s is not a good configuration\n", path); return 2; }
         }
-        free(dflt);
     }
     {   /* what is in force: an option, else the file, else the built-in value */
-        char *d_cert = joined(SYSCONFDIR, "candled/server.crt"), *d_key = joined(SYSCONFDIR, "candled/server.key"), *d_authz = joined(SYSCONFDIR, "candled/authorized-clients");
+        char *d_cert = joined(confdir, "server.crt"), *d_key = joined(confdir, "server.key"), *d_authz = joined(confdir, "authorized-clients");
+        char *d_dir = joined(datadir, "candles");
         const char *bind_addr = c_bind ? c_bind : cf.listen_addr ? cf.listen_addr : "127.0.0.1";
         int port = c_port ? c_port : cf.port ? cf.port : 8766;
         const char *certfile = c_cert ? c_cert : cf.certificate ? cf.certificate : d_cert;
@@ -688,7 +716,7 @@ int main(int argc, char **argv)
         const char *authzfile = c_authz ? c_authz : cf.authorized ? cf.authorized : d_authz;
         int tls = c_tls != -1 ? c_tls : cf.tls != -1 ? cf.tls : 1;
         int insecure = c_insecure != -1 ? c_insecure : cf.insecure != -1 ? cf.insecure : 0;
-        dir = c_dir ? c_dir : cf.candles ? cf.candles : STATEDIR "/candles";
+        dir = c_dir ? c_dir : cf.candles ? cf.candles : d_dir;
         dir2 = c_back ? c_back : cf.backfill; dbpath = c_db ? c_db : cf.database; binsdir = c_live ? c_live : cf.live_bins; heatdb = c_heat ? c_heat : cf.heat_db;
         rest_enabled = c_official != -1 ? c_official : cf.official_klines != -1 ? cf.official_klines : 0;
         if (!strcmp(bind_addr, "*")) bind_addr = "0.0.0.0";

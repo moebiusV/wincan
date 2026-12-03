@@ -19,7 +19,9 @@ cat <<EOF
 Usage: sh $PROG [OPTION]...
 Install candled, the candle server of wincan.
 
-  --user               install for the current user only: under ~/.local, no root, no service
+  --user               install for the current user only, no root, no service: the program under ~/.local, the
+                       configuration and key in $XDG_CONFIG_HOME/candled (~/.config/candled), the candles in
+                       $XDG_DATA_HOME/candled (~/.local/share/candled)
   --prefix=DIR         install under DIR (default /usr/local; with --user, ~/.local)
   --bind=ADDRESS       the address candled listens on (default 127.0.0.1)
   --no-service         do not install or start a service
@@ -56,10 +58,10 @@ done
 # ---- where things go
 if [ "$MODE" = user ]; then
     [ -n "$PREFIX" ] || PREFIX=$HOME/.local
-    SYSCONF=${XDG_CONFIG_HOME:-$HOME/.config}      # candled looks for $SYSCONF/candled.conf and $SYSCONF/candled/
-    STATE=$PREFIX/var/lib/candled
-    CONF=$SYSCONF/candled.conf
-    CONFDIR=$SYSCONF/candled
+    case ${XDG_CONFIG_HOME:-} in /*) XC=$XDG_CONFIG_HOME ;; *) XC=$HOME/.config ;; esac      # the XDG rules, as candled's
+    case ${XDG_DATA_HOME:-} in /*) XD=$XDG_DATA_HOME ;; *) XD=$HOME/.local/share ;; esac
+    CONFDIR=$XC/candled; CONF=$CONFDIR/candled.conf; STATE=$XD/candled
+    MAKEVARS="candledconf=$CONF candledconfdir=$CONFDIR"
     SERVICE=no
 else
     [ "$(id -u)" = 0 ] || die "run as root (sudo), or use --user"
@@ -92,7 +94,7 @@ if [ "$ACTION" = uninstall ]; then
             openrc) rc-service candled stop 2>/dev/null || true; rc-update del candled default 2>/dev/null || true; rm -f /etc/init.d/candled ;;
         esac
     fi
-    if [ -f "$SRC/Makefile" ]; then ( cd "$SRC" && make uninstall ) || true; else rm -f "$PREFIX/sbin/candled"; fi
+    if [ -f "$SRC/Makefile" ]; then ( cd "$SRC" && make uninstall ${MAKEVARS:-} ) || true; else rm -f "$PREFIX/sbin/candled"; fi
     if [ "$PURGE" = yes ]; then
         rm -rf "$CONFDIR" "$CONF" "$STATE"
         if [ "$MODE" = system ]; then userdel "$CANDLED_USER" 2>/dev/null || deluser "$CANDLED_USER" 2>/dev/null || true; fi
@@ -134,12 +136,21 @@ cd "$SRC"
 UNIT_ARGS=""
 [ "$MODE" = system ] && [ "$INIT" = systemd ] && UNIT_ARGS="--with-systemdsystemunitdir=/etc/systemd/system"
 if [ "$MODE" = user ]; then
-    ./configure --prefix="$PREFIX" --sysconfdir="$SYSCONF" --localstatedir="$PREFIX/var" >/dev/null
+    ./configure --prefix="$PREFIX" >/dev/null
 else
     ./configure --prefix="$PREFIX" --sysconfdir="$SYSCONF" --localstatedir=/var $UNIT_ARGS >/dev/null
 fi
 make >/dev/null
-make install >/dev/null
+if [ "$MODE" = user ]; then      # an older per-user install kept ~/.config/candled.conf and ~/.local/var/lib/candled: moved
+    if [ -f "$XC/candled.conf" ] && [ ! -e "$CONF" ]; then
+        mkdir -p "$CONFDIR"; mv "$XC/candled.conf" "$CONF"; say "moved $XC/candled.conf to $CONF"
+    fi
+    if [ -d "$PREFIX/var/lib/candled" ] && [ ! -e "$STATE" ]; then
+        mkdir -p "$XD"; mv "$PREFIX/var/lib/candled" "$STATE"; rmdir "$PREFIX/var/lib" "$PREFIX/var" 2>/dev/null || true
+        [ -f "$CONF" ] && sed -i "s|$PREFIX/var/lib/candled|$STATE|g" "$CONF"; say "moved $PREFIX/var/lib/candled to $STATE"
+    fi
+fi
+make install ${MAKEVARS:-} >/dev/null
 CANDLED=$PREFIX/sbin/candled
 [ -x "$CANDLED" ] || die "the build did not make $CANDLED"
 say "installed $CANDLED ($("$CANDLED" --version | head -n 1))"
