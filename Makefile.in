@@ -1850,14 +1850,14 @@ installcheck-local:
 
 # ---------------------------------------------------------------- for the maintainer
 # regenerate the parser of candled.conf from its grammar (needs hbnf, which the build does not):
-#     make regen-conf HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
-regen-conf:
+#     make regen-parsers HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
+regen-parsers:
 	HBNF='$(HBNF)' HBNF_TEMPLATES='$(HBNF_TEMPLATES)' '$(srcdir)/tools/regen-conf.sh'
 deploy: dist
 	@test -n '$(HOST)' || { echo "usage: make deploy HOST=name [DIR=wincan]"; exit 2; }
 	cat '$(PACKAGE)-$(VERSION).tar.gz' | ssh -T '$(HOST)' 'mkdir -p $(DIR) && cd $(DIR) && tar xzf - --strip-components=1 && ./configure --prefix=$$HOME/.local >/dev/null && make candled'
 
-.PHONY: regen-conf deploy
+.PHONY: regen-parsers deploy
 
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.

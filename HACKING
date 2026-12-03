@@ -37,7 +37,7 @@ grammars/candled.hbnf.  It is committed, and the build never needs hbnf.  To cha
   2. edit src/candled_conf.h (the field) and src/candled.c (what candled does with it);
   3. build hbnf (git clone https://github.com/moebiusV/hbnf; gprbuild -P hbnf.gpr; on a system without the static Ada
      runtime link it dynamically by removing "-static" from a copy of hbnf.gpr) and run
-         make regen-conf HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
+         make regen-parsers HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
   4. add accept/reject files to tests/conf and a line to tests/test_conf.c; document the directive in man/candled.conf.5
      and contrib/candled.conf.sample.
 

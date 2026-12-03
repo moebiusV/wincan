@@ -98,8 +98,8 @@ EXTRA_DIST = ChangeLog HACKING README.md src/wincan.c tools/mkpages.sh \
 
 # ---------------------------------------------------------------- for the maintainer
 # regenerate the parser of candled.conf from its grammar (needs hbnf, which the build does not):
-#     make regen-conf HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
-regen-conf:
+#     make regen-parsers HBNF=/path/to/hbnf HBNF_TEMPLATES=/path/to/hbnf/templates
+regen-parsers:
 	HBNF='$(HBNF)' HBNF_TEMPLATES='$(HBNF_TEMPLATES)' '$(srcdir)/tools/regen-conf.sh'
 
 # copy the sources to the machine with the candle files and build the server there:  make deploy HOST=name [DIR=wincan]
@@ -108,4 +108,4 @@ deploy: dist
 	@test -n '$(HOST)' || { echo "usage: make deploy HOST=name [DIR=wincan]"; exit 2; }
 	cat '$(PACKAGE)-$(VERSION).tar.gz' | ssh -T '$(HOST)' 'mkdir -p $(DIR) && cd $(DIR) && tar xzf - --strip-components=1 && ./configure --prefix=$$HOME/.local >/dev/null && make candled'
 
-.PHONY: regen-conf deploy
+.PHONY: regen-parsers deploy
