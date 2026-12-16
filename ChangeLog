@@ -70,3 +70,6 @@
 2026-12-16  wincan: http_get says why a request failed (net_error: slow, unreachable, lost, refused key, error number) instead of calling every failure a refused key.
 2026-12-16  candled: an answer that took over two seconds is logged (respond, req_t0).
 2026-12-16  candled, wincan: price_age_ms (agg.c fold: last_trade_ms; series_queryN) in /candles; feed_check sends the fresh mark price and logs when a tick feed has had no trade for a minute; wincan dims the header price and shows its age; tests/test_agg.c check_stall.
+2026-12-16  candled: a relay (src/relay.c, relay.h): frames over one TLS tunnel, relay_serve_tunnel/relay_serve_client, relay_start_client; tls.c: a second authorized list (tunnel keys) and tls_client_init/tls_connect (pinned outbound TLS); candled.c: serve_memory and the thread-local memory mode of conn_read/conn_write, the relay branch of serve(), --relay-server, --relay, --relay-pin, --tunnel-authorized, --tunnel-authorize.
+2026-12-16  candled.conf: relay-server, tunnel-authorized, tunnel-authorize, relay, relay-pin (grammars/candled.hbnf, candled_conf.c regenerated).
+2026-12-16  tests: test_relay.sh (relay, home candled and clients on the loopback address), test_frames.c, conf accept/reject files for the new directives.

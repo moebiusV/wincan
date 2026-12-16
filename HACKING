@@ -6,7 +6,8 @@ Layout
   src/candled.c        the server: requests, sources, options, the main loop
   src/agg.c            rolling aggregation of the 100 ms candles into minute bars and timeframes
   src/heat.c           the simple liquidation model behind /heat
-  src/tls.c            TLS, the server's certificate, fingerprints, the authorized clients
+  src/tls.c            TLS, the server's certificate, fingerprints, the authorized clients and tunnel keys, the pinned outbound connection
+  src/relay.c          the relay: the tunnel's frames, the relay's two kinds of connection, the home candled's dial (one I/O thread per end)
   src/candled_conf.c   the parser of candled.conf (GENERATED, see below) and src/hbnf_conf.{c,h}, its runtime
   src/wincan.c         the Windows window: GDI drawing, WinHTTP, the key in the certificate store
   src/gomatch.h        the matching of the 'g' go-to box

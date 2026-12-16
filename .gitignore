@@ -27,6 +27,7 @@ configure~
 test-suite.log
 test_agg
 test_conf
+test_frames
 test_go
 test_trail
 test_heat

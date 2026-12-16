@@ -95,8 +95,36 @@ HEAT DATABASE).
 .BI official\-klines " yes" | no
 fetch the exchange's own candles of the last minutes, and the mark price.  Default
 .BR no .
+.TP
+.BI relay " HOST:PORT"
+(the home candled) dial this relay, over one connection of its own, and serve the candles through it; the address of the relay may be a name, an IPv4 address or
+.BI [ ADDRESS ]
+for IPv6.  The key and certificate are those of
+.BR certificate " and " key ,
+which must exist (the relay lets this candled in by their fingerprint).  Needs
+.BR relay\-pin .
+.TP
+.BI relay\-pin " SHA256:HEX"
+the SHA\-256 fingerprint of the relay's certificate, which this candled pins: it will not talk to a relay whose certificate is another (the relay prints it with
+.BR "candled \-\-fingerprint" ).
+.TP
+.BI relay\-server " yes" | no
+(the relay) be a public relay: no candles of its own, no
+.BR candles ", " database " and the like; clients are given the candles of the home candled that dials in.  Needs"
+.BR "tls yes" .
+Default
+.BR no .
+.TP
+.BI tunnel\-authorized " FILE"
+(the relay) the file of the fingerprints of the keys that may be the source of the candles, one on a line, with notes after a
+.BR # ;
+the home candled's key.  Default
+.IR CONFDIR/tunnel\-authorized .
+.TP
+.BI tunnel\-authorize " SHA256:HEX"
+a key let in as the source by the file itself.  May be repeated.
 .PP
-The meaning of each is that of the option of the same name in
+A candled is a relay or dials one, not both.  The meaning of each is that of the option of the same name in
 .BR candled (8).
 .SH EXAMPLE
 .nf

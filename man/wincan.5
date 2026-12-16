@@ -33,7 +33,7 @@ The private key stays in the store.  \fBwincan \-\-fingerprint\fR prints the cer
 .B server_pin
 .TQ
 .B server_pin_for
-the SHA\-256 fingerprint of the server's certificate (\fBSHA256:\fR and 64 hexadecimal digits, as \fBcandled \-\-gen\-cert\fR printed it) and the server it is for.  A server whose certificate is another is refused.  If there is none, the first contact sets it and says so once (trust on first use); to change the server's certificate, remove these two lines.
+the SHA\-256 fingerprint of the server's certificate (\fBSHA256:\fR and 64 hexadecimal digits, as \fBcandled \-\-gen\-cert\fR printed it) and the server it is for.  A server whose certificate is another is refused.  The server may be a candled relay (candled(8), THE RELAY): name it in \fBserver\fR and give its fingerprint as \fBserver_pin\fR; the relay has to have this client's fingerprint on its own list.  If there is none, the first contact sets it and says so once (trust on first use); to change the server's certificate, remove these two lines.
 .TP
 .B pair
 the coin shown (default BTC).

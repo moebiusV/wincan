@@ -10,6 +10,8 @@ candled \- serve candles from a collector's binary files, as JSON
 .B \-\-fingerprint
 |
 .BI \-\-authorize " FINGERPRINT\fR [\fB\-\-comment\fR \fITEXT\fR]" 
+|
+.BI \-\-tunnel\-authorize " FINGERPRINT\fR [\fB\-\-comment\fR \fITEXT\fR]" 
 .SH DESCRIPTION
 .B candled
 reads the files
@@ -115,6 +117,22 @@ let in the client whose certificate has this SHA\-256 fingerprint (see SECURITY)
 .BI \-\-comment " TEXT"
 as a note, and exit.  A running candled picks it up at once.
 .TP
+.BI \-\-relay " HOST:PORT"
+.TQ
+.BI \-\-relay\-pin " FINGERPRINT"
+dial the relay at this address, pinning its certificate (see THE RELAY).
+.TP
+.B \-\-relay\-server
+be a public relay.
+.TP
+.BI \-\-tunnel\-authorized " FILE"
+the file of the keys that may be the source of the candles on a relay.
+.TP
+.BI \-\-tunnel\-authorize " FINGERPRINT"
+let in the home candled whose certificate has this fingerprint, as the source of the candles on this relay: add it to the tunnel file, with
+.BI \-\-comment " TEXT"
+as a note, and exit.  A running relay picks it up at once.
+.TP
 .BR \-\-help ", " \-\-version
 display help or version information and exit.
 .PP
@@ -161,8 +179,53 @@ A client that connects without a certificate, or with one that is not on the lis
 Plain HTTP, which has no keys, is only for a loopback address unless
 .B insecure
 is said.
+.SH THE RELAY
+To have the candles away from home, without opening anything at home, a second candled runs on a public server as a
+.IR relay .
+The home candled
+.IR dials " the relay (one connection, "
+outwards, so a firewall or a changed address at home does not matter), and the relay hands what it gets to the clients that ask it, with the keys of the SECURITY section on both legs.
+.PP
+.B on the relay
+.nf
+candled \-\-gen\-cert                                   # its key and certificate; prints the fingerprint to pin
+candled \-\-tunnel\-authorize SHA256:\&...  \-\-comment home # the home candled's key
+candled \-\-authorize SHA256:\&...  \-\-comment "my laptop"   # a client's key, as for any candled
+.fi
+with, in candled.conf,
+.B relay\-server yes
+and, for the clients,
+.BR "listen *" .
+.PP
+.B at home
+the home candled uses its own key and certificate (the ones of
+.BR "candled \-\-gen\-cert" ;
+its fingerprint is what the relay is told) and says
+.nf
+relay "relay.example.org:8767"
+relay\-pin "SHA256:\&..."          # the fingerprint of the relay's certificate
+.fi
+It serves its own clients as before as well, if it is set up to.
+.PP
+.B a client
+(wincan) names the relay as its server, with the relay's fingerprint as
+.BR server_pin ,
+and its own key as ever; the relay has the client's fingerprint on its list.  The relay answers a request by passing it to the home candled and passing the answer back, so what a client asks and gets is what it would ask and get at home, with the delay of the trip; with the home candled not connected the relay answers 503, and 504 or 502 if the home candled did not answer in 25 seconds or the tunnel broke meanwhile.
+.PP
+The tunnel's keys are kept apart from the clients': a key on the tunnel list is the source of the candles, and cannot ask for them; a client's cannot be the source.  Both ends give up a connection that has been silent for 45 seconds (the home candled pings every 15), set TCP keepalive and a 30 second limit on unacknowledged data, and the home candled dials again by itself, one second after the loss and then at longer intervals up to a minute; a connection that has stood for a minute starts over.  A new tunnel from the same key replaces the old.  The frames are in
+.BR candle\-protocol (7).
 .SH LOG
 candled logs (to the system log when it runs in the background, else to the standard error) the refusals above, and these:
+.TP
+.B relay: connected to HOST:PORT (FINGERPRINT)
+.TQ
+.B relay: ...; trying again in N s
+the home candled's tunnel is up, or why it is not (the relay's certificate is not the pinned one, the relay closed the connection at once because its key is not on the relay's tunnel list, no route, a name that does not resolve); a failure that repeats is said once, and again after every twenty tries.
+.TP
+.B relay: the candle server is connected (FINGERPRINT)
+.TQ
+.B relay: the candle server is gone (REASON)
+on a relay, the home candled's tunnel is up, or has ended (replaced, silent for 45 s, or lost).
 .TP
 .B slow answer: REQUEST took N s
 an answer that took over two seconds from the request being read to the last byte sent: a busy machine or a slow network, not a refused key.

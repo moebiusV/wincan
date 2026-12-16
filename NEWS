@@ -1,4 +1,11 @@
 Unreleased
+  A relay.  A candled with relay-server (a public server) serves the candles of a home candled that
+  dials in to it, so they can be had away from home with nothing open at home: one outbound TLS
+  connection from home (relay, relay-pin: the relay's certificate is pinned), the home candled's key
+  on the relay's tunnel list (candled --tunnel-authorize), clients with their own keys on the relay's
+  list of clients, as for any candled.  The relay answers 503 when the home candled is not connected,
+  504 when it did not answer in time, 502 when the tunnel broke; both ends drop a silent connection
+  after 45 s and the home candled dials again by itself.  See candled(8), THE RELAY.
   A price that has stood still is said so.  When a collector loses its connection to the exchange it goes on writing forward-filled candles, so the
   chart's clock ran on and the header price, the last trade of minutes ago, looked fresh (the candles still moved, from the exchange's official candles).
   candled now sends price_age_ms, the time since the last trade, with every /candles answer; after a minute without one it sends the mark price instead,

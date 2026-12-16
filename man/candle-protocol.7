@@ -82,8 +82,32 @@ the pressure (those liquidations over the order\-book depth to the same distance
 the centre of gravity as a per cent from the price, the mass\-weighted mean, and
 .B cogn
 the same with each level weighted by mass over distance squared.  An answer of 404 means no data for the pair, 503 that heat is not configured; wincan then shows no strip.
+.SH THE RELAY TUNNEL
+A relay (candled(8), THE RELAY) is a candled that serves no candles itself: the home candled dials it, over TLS, with a key on the relay's tunnel list, and the
+requests of the relay's clients go down that one connection.  After the TLS handshake the connection carries frames, in both directions, with no other
+handshake.  A frame is
+.nf
+type    1 byte
+id      4 bytes, big endian
+length  4 bytes, big endian, at most 1048576
+payload length bytes
+.fi
+.TP
+.B 1 REQ
+relay to home: a client's request, as HTTP text from the request line to the blank line that ends the head (at most 2048 bytes); only GET.  The relay gives each an id that is not in use.
+.TP
+.B 2 RESP
+home to relay: the answer to the request with that id, the whole HTTP response, status line, headers and body, as the home candled would have sent it to a client (the relay writes it to the client as it is).
+.TP
+.B 3 PING
+home to relay, every 15 seconds, with an empty payload.
+.TP
+.B 4 PONG
+relay to home, the answer to a ping.
+.PP
+Requests are independent and may be answered in any order; the home candled answers each as it would a client's, several at once.  A connection that has not carried a frame in either direction for 45 seconds is dead and is closed.  A type or a length that is not valid ends the connection.  The home candled has one tunnel at a time on a relay; a new one replaces the old.
 .SH ERRORS
-400 for a request that is wrong, 404 for an unknown pair, 405 for anything but GET, 503 when a source is not available.  The body is always an object with an
+400 for a request that is wrong, 404 for an unknown pair, 405 for anything but GET, 503 when a source is not available.  A relay adds 503 when the home candled is not connected, 504 when it did not answer in 25 seconds and 502 when the tunnel broke while a request was waiting.  The body is always an object with an
 .B error
 member.
 .SH EXAMPLE
