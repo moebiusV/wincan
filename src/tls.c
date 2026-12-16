@@ -148,33 +148,38 @@ out:
 /* ------------------------------------------------------------------ the authorized clients */
 
 typedef char Fp[TLS_FP_LEN];
-static pthread_mutex_t az_mu = PTHREAD_MUTEX_INITIALIZER;
-static char *az_file;
-static Fp *az_inl; static size_t az_ninl;
-static Fp *az_list; static size_t az_n, az_cap;
-static time_t az_mtime; static off_t az_size; static int az_loaded;
+/* two lists of fingerprints, each from a file (re-read when it changes) and from the configuration: the clients that may ask for candles, and
+ * (on a relay) the one key that may be the source of them, the home candled's */
+typedef struct {
+    pthread_mutex_t mu;
+    char *file;
+    Fp *inl; size_t ninl;
+    Fp *list; size_t n, cap;
+    time_t mtime; off_t size; int loaded;
+} AuthList;
+static AuthList az_lists[2] = { { .mu = PTHREAD_MUTEX_INITIALIZER }, { .mu = PTHREAD_MUTEX_INITIALIZER } };
 
-void tls_authz_set(const char *file, char **inline_fps, size_t n)
+static void al_set(AuthList *a, const char *file, char **inline_fps, size_t n)
 {
-    pthread_mutex_lock(&az_mu);
-    free(az_file); az_file = file ? strdup(file) : NULL;
-    free(az_inl); az_inl = NULL; az_ninl = 0;
-    if (n && (az_inl = malloc(n * sizeof *az_inl))) {
-        for (size_t i = 0; i < n; i++) if (tls_norm_fp(inline_fps[i], az_inl[az_ninl]) == 0) az_ninl++;
+    pthread_mutex_lock(&a->mu);
+    free(a->file); a->file = file ? strdup(file) : NULL;
+    free(a->inl); a->inl = NULL; a->ninl = 0;
+    if (n && (a->inl = malloc(n * sizeof *a->inl))) {
+        for (size_t i = 0; i < n; i++) if (tls_norm_fp(inline_fps[i], a->inl[a->ninl]) == 0) a->ninl++;
     }
-    az_loaded = 0;
-    pthread_mutex_unlock(&az_mu);
+    a->loaded = 0;
+    pthread_mutex_unlock(&a->mu);
 }
 
-/* read the file again if it has changed (under az_mu) */
-static void az_reload(void)
+/* read the file again if it has changed (under a->mu) */
+static void al_reload(AuthList *a)
 {
     struct stat st; FILE *f; char line[512];
-    if (!az_file) return;
-    if (stat(az_file, &st) != 0) { az_n = 0; az_loaded = 1; az_mtime = 0; az_size = 0; return; }
-    if (az_loaded && st.st_mtime == az_mtime && st.st_size == az_size) return;
-    az_n = 0; az_mtime = st.st_mtime; az_size = st.st_size; az_loaded = 1;
-    if (!(f = fopen(az_file, "r"))) return;
+    if (!a->file) return;
+    if (stat(a->file, &st) != 0) { a->n = 0; a->loaded = 1; a->mtime = 0; a->size = 0; return; }
+    if (a->loaded && st.st_mtime == a->mtime && st.st_size == a->size) return;
+    a->n = 0; a->mtime = st.st_mtime; a->size = st.st_size; a->loaded = 1;
+    if (!(f = fopen(a->file, "r"))) return;
     while (fgets(line, sizeof line, f)) {
         char *h = strchr(line, '#'), *t;
         Fp fp;
@@ -182,22 +187,27 @@ static void az_reload(void)
         t = line + strspn(line, " \t");
         { char *e = t; while (*e && *e != ' ' && *e != '\t' && *e != '\n' && *e != '\r') e++; *e = 0; }
         if (!*t || tls_norm_fp(t, fp) != 0) continue;
-        if (az_n == az_cap) { size_t nc = az_cap ? az_cap * 2 : 16; Fp *nl = realloc(az_list, nc * sizeof *nl); if (!nl) break; az_list = nl; az_cap = nc; }
-        memcpy(az_list[az_n++], fp, sizeof fp);
+        if (a->n == a->cap) { size_t nc = a->cap ? a->cap * 2 : 16; Fp *nl = realloc(a->list, nc * sizeof *nl); if (!nl) break; a->list = nl; a->cap = nc; }
+        memcpy(a->list[a->n++], fp, sizeof fp);
     }
     fclose(f);
 }
 
-int tls_authz_check(const char *fp)
+static int al_check(AuthList *a, const char *fp)
 {
     int ok = 0;
-    pthread_mutex_lock(&az_mu);
-    az_reload();
-    for (size_t i = 0; i < az_ninl && !ok; i++) ok = strcmp(az_inl[i], fp) == 0;
-    for (size_t i = 0; i < az_n && !ok; i++) ok = strcmp(az_list[i], fp) == 0;
-    pthread_mutex_unlock(&az_mu);
+    pthread_mutex_lock(&a->mu);
+    al_reload(a);
+    for (size_t i = 0; i < a->ninl && !ok; i++) ok = strcmp(a->inl[i], fp) == 0;
+    for (size_t i = 0; i < a->n && !ok; i++) ok = strcmp(a->list[i], fp) == 0;
+    pthread_mutex_unlock(&a->mu);
     return ok;
 }
+
+void tls_authz_set(const char *file, char **inline_fps, size_t n) { al_set(&az_lists[0], file, inline_fps, n); }
+int  tls_authz_check(const char *fp) { return al_check(&az_lists[0], fp); }
+void tls_tunnel_set(const char *file, char **inline_fps, size_t n) { al_set(&az_lists[1], file, inline_fps, n); }
+int  tls_tunnel_check(const char *fp) { return al_check(&az_lists[1], fp); }
 
 int tls_authz_add(const char *file, const char *fp_in, const char *comment)
 {
@@ -256,5 +266,42 @@ SSL *tls_accept(int fd, char fp[TLS_FP_LEN], const char **why)
     if (!x) { *why = "no client certificate"; SSL_free(s); return NULL; }
     if (x509_fp(x, fp) != 0) { *why = "cannot fingerprint the client certificate"; X509_free(x); SSL_free(s); return NULL; }
     X509_free(x);
+    return s;
+}
+
+/* ------------------------------------------------------------------ the client side (the home candled dialling a relay) */
+
+static SSL_CTX *cctx;
+
+int tls_client_init(const char *certfile, const char *keyfile)
+{
+    OPENSSL_init_ssl(0, NULL);
+    cctx = SSL_CTX_new(TLS_client_method());
+    if (!cctx) { sslerr("cannot start TLS"); return -1; }
+    SSL_CTX_set_min_proto_version(cctx, TLS1_2_VERSION);
+    SSL_CTX_set_options(cctx, SSL_OP_NO_COMPRESSION);
+    SSL_CTX_set_session_cache_mode(cctx, SSL_SESS_CACHE_OFF);
+    if (SSL_CTX_use_certificate_chain_file(cctx, certfile) != 1) { fprintf(stderr, "candled: %s: ", certfile); sslerr("cannot use the certificate"); return -1; }
+    if (SSL_CTX_use_PrivateKey_file(cctx, keyfile, SSL_FILETYPE_PEM) != 1) { fprintf(stderr, "candled: %s: ", keyfile); sslerr("cannot use the key"); return -1; }
+    if (SSL_CTX_check_private_key(cctx) != 1) { sslerr("the key does not belong to the certificate"); return -1; }
+    SSL_CTX_set_verify(cctx, SSL_VERIFY_PEER, accept_any);       /* the server's certificate is self-signed: it is pinned by its fingerprint below */
+    return 0;
+}
+
+SSL *tls_connect(int fd, const char *pin, char peerfp[TLS_FP_LEN], const char **why)
+{
+    SSL *s = SSL_new(cctx);
+    X509 *x;
+    char want[TLS_FP_LEN];
+    peerfp[0] = 0;
+    if (!s) { *why = "out of memory"; return NULL; }
+    if (tls_norm_fp(pin, want) != 0) { *why = "the pinned fingerprint is not a SHA-256 fingerprint"; SSL_free(s); return NULL; }
+    SSL_set_fd(s, fd);
+    if (SSL_connect(s) != 1) { *why = "no TLS handshake (is it a candled relay?)"; ERR_clear_error(); SSL_free(s); return NULL; }
+    x = PEER_CERT(s);
+    if (!x) { *why = "no certificate from the server"; SSL_free(s); return NULL; }
+    if (x509_fp(x, peerfp) != 0) { *why = "cannot fingerprint the server's certificate"; X509_free(x); SSL_free(s); return NULL; }
+    X509_free(x);
+    if (strcmp(peerfp, want) != 0) { *why = "the server's certificate is not the pinned one"; SSL_free(s); return NULL; }
     return s;
 }
