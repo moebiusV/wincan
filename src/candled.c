@@ -37,6 +37,7 @@
 #include "heat.h"
 #include "candled_conf.h"
 #include "tls.h"
+#include "relay.h"
 
 #define MAX_PAIRS 512
 static const char *heatdb = NULL;      /* the liquidation-map database: order-book bands, open interest and long/short ratios, for /heat (candled(8) has its schema) */
@@ -362,13 +363,35 @@ static const char *qparam(const char *q, const char *key, char *out, size_t cap)
 
 /* the connection of this thread: TLS (the client has been let in by its key), or plain on a loopback address */
 static __thread SSL *conn_ssl;
+/* a request that came down the relay's tunnel is answered from, and into, memory: the same handle() as for any client, with these instead of a socket */
+static __thread int mem_mode;
+static __thread const char *mem_in; static __thread size_t mem_in_len, mem_in_pos;
+static __thread char *mem_out; static __thread size_t mem_out_len, mem_out_cap;
 static ssize_t conn_read(int fd, void *b, size_t n)
 {
+    if (mem_mode) {
+        size_t left = mem_in_len - mem_in_pos;
+        if (!left) return -1;
+        if (n > left) n = left;
+        memcpy(b, mem_in + mem_in_pos, n); mem_in_pos += n;
+        return (ssize_t)n;
+    }
     if (conn_ssl) { int r = SSL_read(conn_ssl, b, (int)n); return r > 0 ? r : -1; }
     return read(fd, b, n);
 }
 static ssize_t conn_write(int fd, const void *b, size_t n)
 {
+    if (mem_mode) {
+        if (mem_out_len + n > RELAY_MAX_PAYLOAD) return -1;
+        if (mem_out_len + n > mem_out_cap) {
+            size_t nc = mem_out_cap ? mem_out_cap * 2 : 4096; char *nb;
+            while (nc < mem_out_len + n) nc *= 2;
+            if (!(nb = realloc(mem_out, nc))) return -1;
+            mem_out = nb; mem_out_cap = nc;
+        }
+        memcpy(mem_out + mem_out_len, b, n); mem_out_len += n;
+        return (ssize_t)n;
+    }
     if (conn_ssl) { int r = SSL_write(conn_ssl, b, (int)n); return r > 0 ? r : -1; }
     return write(fd, b, n);
 }
@@ -562,7 +585,23 @@ static int handle(int fd, char *body, size_t bodycap, Out *out)
 
 static volatile int nconn;
 static pthread_mutex_t nconn_mu = PTHREAD_MUTEX_INITIALIZER;
-static int use_tls, daemonized;
+static int use_tls, daemonized, relay_server;
+
+/* answer one request given as text, as handle() answers a client's: the home side of the relay (relay.c) */
+static int serve_memory(const char *req, size_t n, char **resp, size_t *rn)
+{
+    char *body = malloc(256 * 1024); Out *out = malloc(sizeof *out);
+    int rc = -1;
+    if (body && out) {
+        mem_mode = 1; mem_in = req; mem_in_len = n; mem_in_pos = 0; mem_out = NULL; mem_out_len = mem_out_cap = 0;
+        handle(-1, body, 256 * 1024, out);
+        mem_mode = 0; mem_in = NULL;
+        if (mem_out && mem_out_len) { *resp = mem_out; *rn = mem_out_len; rc = 0; } else free(mem_out);
+        mem_out = NULL;
+    }
+    free(body); free(out);
+    return rc;
+}
 
 /* a line of the log: on standard error, or in the system log once the program is a daemon */
 static void logmsg(const char *fmt, ...)
@@ -584,12 +623,17 @@ static void *serve(void *arg)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &hs, sizeof hs); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &hs, sizeof hs);
         conn_ssl = tls_accept(fd, fp, &why);
         if (!conn_ssl) { logmsg("refused a connection: %s", why); goto done; }
+        if (relay_server && tls_tunnel_check(fp)) {              /* the home candled, dialling in: its tunnel is this connection until it is lost */
+            relay_serve_tunnel(fd, conn_ssl, fp);
+            goto done;
+        }
         if (!tls_authz_check(fp)) {
             logmsg("refused a client whose key is not authorized: %s  (to let it in: candled --authorize %s)", fp, fp);
             goto done;
         }
     }
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (relay_server) { relay_serve_client(fd, conn_ssl, ""); goto done; }       /* a client: its requests go down the tunnel */
     char *body = malloc(256 * 1024); Out *out = malloc(sizeof *out);
     if (body && out) while (handle(fd, body, 256 * 1024, out)) ;
     free(body); free(out);
@@ -644,7 +688,14 @@ static void usage(FILE *f)
 "      --force              with --gen-cert, replace existing files\n"
 "      --fingerprint        print the fingerprint of the server's certificate\n"
 "      --authorize=FINGERPRINT   let in the client whose certificate has this SHA-256 fingerprint\n"
-"      --comment=TEXT       with --authorize, a note for the file\n"
+"      --comment=TEXT       with --authorize or --tunnel-authorize, a note for the file\n"
+"\n"
+"The relay (see candled(8), THE RELAY):\n"
+"      --relay-server       be a public relay: no candles of its own; clients are served the candles of the home candled that dials in\n"
+"      --tunnel-authorized=FILE   the keys that may be the source of the candles on a relay\n"
+"      --tunnel-authorize=FINGERPRINT   add the home candled's key to that file\n"
+"      --relay=HOST:PORT    dial this relay, to serve the candles through it\n"
+"      --relay-pin=FINGERPRINT   the fingerprint of the relay's certificate\n"
 "\n"
 "  -h, --help               display this help and exit\n"
 "  -V, --version            output version information and exit\n"
@@ -682,7 +733,7 @@ static char *xdg_dir(const char *var, const char *dflt)
 int main(int argc, char **argv)
 {
     enum { O_DIR = 256, O_BACKFILL, O_DB, O_LIVE, O_HEAT, O_OFFICIAL, O_BIND, O_PORT, O_NOTLS, O_INSECURE, O_CERT, O_KEY, O_AUTHORIZED,
-           O_GENCERT, O_FORCE, O_FPR, O_AUTHORIZE, O_COMMENT };
+           O_GENCERT, O_FORCE, O_FPR, O_AUTHORIZE, O_COMMENT, O_RELAY_SERVER, O_TUNNEL_AUTHORIZED, O_TUNNEL_AUTHORIZE, O_RELAY, O_RELAY_PIN };
     static const struct option longopts[] = {
         { "config", 1, 0, 'c' }, { "check-config", 0, 0, 't' }, { "daemon", 0, 0, 'D' }, { "pidfile", 1, 0, 'P' },
         { "help", 0, 0, 'h' }, { "version", 0, 0, 'V' },
@@ -690,9 +741,12 @@ int main(int argc, char **argv)
         { "official-klines", 0, 0, O_OFFICIAL }, { "bind", 1, 0, O_BIND }, { "port", 1, 0, O_PORT },
         { "no-tls", 0, 0, O_NOTLS }, { "insecure", 0, 0, O_INSECURE }, { "certificate", 1, 0, O_CERT }, { "key", 1, 0, O_KEY }, { "authorized", 1, 0, O_AUTHORIZED },
         { "gen-cert", 0, 0, O_GENCERT }, { "force", 0, 0, O_FORCE }, { "fingerprint", 0, 0, O_FPR }, { "authorize", 1, 0, O_AUTHORIZE }, { "comment", 1, 0, O_COMMENT },
+        { "relay-server", 0, 0, O_RELAY_SERVER }, { "tunnel-authorized", 1, 0, O_TUNNEL_AUTHORIZED }, { "tunnel-authorize", 1, 0, O_TUNNEL_AUTHORIZE },
+        { "relay", 1, 0, O_RELAY }, { "relay-pin", 1, 0, O_RELAY_PIN },
         { 0, 0, 0, 0 } };
     const char *cfgpath = NULL, *c_dir = NULL, *c_back = NULL, *c_db = NULL, *c_live = NULL, *c_heat = NULL, *c_bind = NULL, *c_cert = NULL, *c_key = NULL, *c_authz = NULL;
-    const char *c_authorize = NULL, *c_comment = NULL, *c_pid = NULL;
+    const char *c_authorize = NULL, *c_comment = NULL, *c_pid = NULL, *c_tunnel = NULL, *c_tunnel_authorize = NULL, *c_relay = NULL, *c_relay_pin = NULL;
+    int c_relay_server = -1;
     int c_official = -1, c_port = 0, c_tls = -1, c_insecure = -1, check = 0, gencert = 0, force = 0, fpr = 0, daemon_mode = 0, opt;
     struct candled_conf cf; candled_conf_init(&cf);
 
@@ -709,6 +763,8 @@ int main(int argc, char **argv)
         case O_CERT: c_cert = optarg; break;         case O_KEY: c_key = optarg; break;      case O_AUTHORIZED: c_authz = optarg; break;
         case O_GENCERT: gencert = 1; break;          case O_FORCE: force = 1; break;         case O_FPR: fpr = 1; break;
         case O_AUTHORIZE: c_authorize = optarg; break;  case O_COMMENT: c_comment = optarg; break;
+        case O_RELAY_SERVER: c_relay_server = 1; break; case O_TUNNEL_AUTHORIZED: c_tunnel = optarg; break;  case O_TUNNEL_AUTHORIZE: c_tunnel_authorize = optarg; break;
+        case O_RELAY: c_relay = optarg; break;       case O_RELAY_PIN: c_relay_pin = optarg; break;
         default: fputs("Try 'candled --help' for more information.\n", stderr); return 2;
         }
     }
@@ -735,12 +791,15 @@ int main(int argc, char **argv)
     }
     {   /* what is in force: an option, else the file, else the built-in value */
         char *d_cert = joined(confdir, "server.crt"), *d_key = joined(confdir, "server.key"), *d_authz = joined(confdir, "authorized-clients");
-        char *d_dir = joined(datadir, "candles");
+        char *d_dir = joined(datadir, "candles"), *d_tunnel = joined(confdir, "tunnel-authorized");
         const char *bind_addr = c_bind ? c_bind : cf.listen_addr ? cf.listen_addr : "127.0.0.1";
         int port = c_port ? c_port : cf.port ? cf.port : 8766;
         const char *certfile = c_cert ? c_cert : cf.certificate ? cf.certificate : d_cert;
         const char *keyfile = c_key ? c_key : cf.key ? cf.key : d_key;
         const char *authzfile = c_authz ? c_authz : cf.authorized ? cf.authorized : d_authz;
+        const char *tunnelfile = c_tunnel ? c_tunnel : cf.tunnel_authorized ? cf.tunnel_authorized : d_tunnel;
+        const char *relay_to = c_relay ? c_relay : cf.relay, *relay_pin = c_relay_pin ? c_relay_pin : cf.relay_pin;
+        int relay_srv = c_relay_server != -1 ? c_relay_server : cf.relay_server != -1 ? cf.relay_server : 0;
         int tls = c_tls != -1 ? c_tls : cf.tls != -1 ? cf.tls : 1;
         int insecure = c_insecure != -1 ? c_insecure : cf.insecure != -1 ? cf.insecure : 0;
         dir = c_dir ? c_dir : cf.candles ? cf.candles : d_dir;
@@ -767,24 +826,38 @@ int main(int argc, char **argv)
             printf(r ? "that client was already authorized (%s)\n" : "authorized: added to %s\n", authzfile);
             return 0;
         }
+        if (c_tunnel_authorize) {
+            int r = tls_authz_add(tunnelfile, c_tunnel_authorize, c_comment);
+            if (r < 0) return 1;
+            printf(r ? "that key was already on the tunnel list (%s)\n" : "tunnel key authorized: added to %s\n", tunnelfile);
+            return 0;
+        }
+        if (relay_srv && !tls) { fputs("candled: a relay needs TLS: the home candled and the clients are let in by their keys\n", stderr); return 2; }
+        if (relay_srv && relay_to) { fputs("candled: a candled is either a relay (relay-server) or dials one (relay), not both\n", stderr); return 2; }
+        if (relay_to && !relay_pin) { fputs("candled: relay needs relay-pin, the fingerprint of the relay's certificate (candled --fingerprint on the relay)\n", stderr); return 2; }
+        if (relay_pin && !relay_to) { fputs("candled: relay-pin without relay\n", stderr); return 2; }
         if (!tls && !is_loopback(bind_addr) && !insecure) {
             fprintf(stderr, "candled: refusing to serve plain HTTP on %s: it would be open to the network.  Use TLS, listen on 127.0.0.1, or say 'insecure yes'.\n", bind_addr);
             return 2;
         }
         if (check) {
-            printf("candled: the configuration is good (listening on %s:%d, %s, candles from %s)\n", bind_addr, port, tls ? "TLS with client keys" : "plain HTTP", dir);
+            if (relay_srv) printf("candled: the configuration is good (a relay, listening on %s:%d, TLS with client keys; the candle server dials in, its key from %s)\n", bind_addr, port, tunnelfile);
+            else printf("candled: the configuration is good (listening on %s:%d, %s, candles from %s)\n", bind_addr, port, tls ? "TLS with client keys" : "plain HTTP", dir);
+            if (relay_to) printf("candled: and it dials the relay %s, whose certificate it pins\n", relay_to);
             if (tls && access(certfile, R_OK) != 0) printf("candled: note: no server certificate yet at %s; make one with candled --gen-cert\n", certfile);
             return 0;
         }
-        if (tls) {
+        if (tls || relay_to) {
             if (access(certfile, R_OK) != 0 || access(keyfile, R_OK) != 0) {
                 fprintf(stderr, "candled: no server certificate and key (%s, %s).  Make them with: candled --gen-cert\n", certfile, keyfile);
                 return 2;
             }
-            if (tls_server_init(certfile, keyfile) != 0) return 1;
+            if (tls && tls_server_init(certfile, keyfile) != 0) return 1;
+            if (relay_to && tls_client_init(certfile, keyfile) != 0) return 1;
             tls_authz_set(authzfile, cf.authorize, cf.nauthorize);
+            tls_tunnel_set(tunnelfile, cf.tunnel_authorize, cf.ntunnel_authorize);
         }
-        use_tls = tls;
+        use_tls = tls; relay_server = relay_srv;
         pidfile_path = c_pid;
 
         signal(SIGPIPE, SIG_IGN);
@@ -799,10 +872,13 @@ int main(int argc, char **argv)
         }
         if (c_pid) { FILE *pf = fopen(c_pid, "w"); if (pf) { fprintf(pf, "%d\n", (int)getpid()); fclose(pf); } else logmsg("cannot write %s: %s", c_pid, strerror(errno)); }
         signal(SIGTERM, on_term); signal(SIGINT, on_term);
-        if (rest_enabled) { curl_global_init(CURL_GLOBAL_DEFAULT); pthread_t ot; pthread_attr_t oa; pthread_attr_init(&oa); pthread_attr_setdetachstate(&oa, PTHREAD_CREATE_DETACHED); pthread_create(&ot, &oa, official_thread, NULL); pthread_attr_destroy(&oa); }
-        { pthread_t rt; pthread_attr_t ra; pthread_attr_init(&ra); pthread_attr_setdetachstate(&ra, PTHREAD_CREATE_DETACHED); pthread_create(&rt, &ra, refresher, NULL); pthread_attr_destroy(&ra); }
-        if (dbpath) { pthread_t dt; pthread_attr_t da; pthread_attr_init(&da); pthread_attr_setdetachstate(&da, PTHREAD_CREATE_DETACHED); pthread_create(&dt, &da, dbnames_thread, NULL); pthread_attr_destroy(&da); }
-        logmsg("serving %s%s%s%s%s on %s:%d (%s)", dir, dbpath ? ", the candles of " : "", dbpath ? dbpath : "", dir2 ? ", backfilled from " : "", dir2 ? dir2 : "", bind_addr, port, tls ? "TLS, clients authorized by key" : "plain HTTP");
+        { static const RelayHooks hooks = { logmsg, serve_memory }; relay_init(&hooks); }
+        if (relay_to && relay_start_client(relay_to, relay_pin) != 0) { fprintf(stderr, "candled: bad relay %s or relay-pin\n", relay_to); return 2; }
+        if (!relay_srv && rest_enabled) { curl_global_init(CURL_GLOBAL_DEFAULT); pthread_t ot; pthread_attr_t oa; pthread_attr_init(&oa); pthread_attr_setdetachstate(&oa, PTHREAD_CREATE_DETACHED); pthread_create(&ot, &oa, official_thread, NULL); pthread_attr_destroy(&oa); }
+        if (!relay_srv) { pthread_t rt; pthread_attr_t ra; pthread_attr_init(&ra); pthread_attr_setdetachstate(&ra, PTHREAD_CREATE_DETACHED); pthread_create(&rt, &ra, refresher, NULL); pthread_attr_destroy(&ra); }
+        if (!relay_srv && dbpath) { pthread_t dt; pthread_attr_t da; pthread_attr_init(&da); pthread_attr_setdetachstate(&da, PTHREAD_CREATE_DETACHED); pthread_create(&dt, &da, dbnames_thread, NULL); pthread_attr_destroy(&da); }
+        if (relay_srv) logmsg("relaying on %s:%d (TLS, clients authorized by key); the candle server dials in, its key from %s", bind_addr, port, tunnelfile);
+        else logmsg("serving %s%s%s%s%s on %s:%d (%s)", dir, dbpath ? ", the candles of " : "", dbpath ? dbpath : "", dir2 ? ", backfilled from " : "", dir2 ? dir2 : "", bind_addr, port, tls ? "TLS, clients authorized by key" : "plain HTTP");
         for (;;) {
             int fd = accept(ls, NULL, NULL);
             if (fd < 0) { if (errno == EINTR) continue; logmsg("accept: %s", strerror(errno)); sleep(1); continue; }

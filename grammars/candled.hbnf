@@ -15,14 +15,15 @@
 ;
 ; The notation is obconf's: a directive is a keyword and its arguments, ended by the end of the
 ; line; strings are in double quotes; `#` starts a comment.  Every directive may be given once, except
-; `authorize`, which may be repeated.  The meaning is in candled.conf(5).
+; `authorize` and `tunnel-authorize`, which may be repeated.  The meaning is in candled.conf(5).
 
 language C
 prefix none
 statements
 keywords {
     listen port tls insecure official-klines certificate key authorized authorize
-    candles backfill database live-bins heat-db yes no
+    candles backfill database live-bins heat-db
+    relay-server tunnel-authorized tunnel-authorize relay relay-pin yes no
 }
 ; phrase rules skip `ws` between their elements; character rules never do (defined below)
 whitespace ws
@@ -35,6 +36,21 @@ whitespace ws
 
 /* the configuration being filled in (candled_conf_parse sets it) */
 static struct candled_conf *conf;
+
+/* a fingerprint is "SHA256:" and 64 hexadecimal digits */
+static int good_fp(const char *s) {
+    return strncmp(s, "SHA256:", 7) == 0 && strlen(s) == 7 + 64 && strspn(s + 7, "0123456789abcdefABCDEF") == 64;
+}
+
+/* add a fingerprint to a repeatable list */
+static void add_fp(char ***list, size_t *n, const char *s) {
+    char **p = realloc(*list, (*n + 1) * sizeof *p);
+    if (p == NULL) { perror("candled"); exit(1); }
+    *list = p;
+    (*list)[*n] = strdup(s);
+    if ((*list)[*n] == NULL) { perror("candled"); exit(1); }
+    (*n)++;
+}
 
 static void set_str(char **dst, const char *v) {
     free(*dst);
@@ -61,6 +77,11 @@ entry  = "listen" address
        | "database" string
        | "live-bins" string
        | "heat-db" string
+       | "relay-server" yesno
+       | "tunnel-authorized" string
+       | "tunnel-authorize" string
+       | "relay" string
+       | "relay-pin" string
 
 ; the checks and the effect of each directive, in the order of the file; an error drops the directive
 action entry {
@@ -79,26 +100,29 @@ action entry {
     case ENTRY_CERTIFICATE: set_str(&conf->certificate, n->string); break;
     case ENTRY_KEY:         set_str(&conf->key, n->string); break;
     case ENTRY_AUTHORIZED:  set_str(&conf->authorized, n->string); break;
-    case ENTRY_AUTHORIZE: {
-        char **p;
-        if (strncmp(n->string, "SHA256:", 7) != 0 || strlen(n->string) != 7 + 64 ||
-            strspn(n->string + 7, "0123456789abcdefABCDEF") != 64) {
-            bind_error("authorize wants SHA256: and 64 hexadecimal digits");
-            return;
-        }
-        p = realloc(conf->authorize, (conf->nauthorize + 1) * sizeof *p);
-        if (p == NULL) { perror("candled"); exit(1); }
-        conf->authorize = p;
-        conf->authorize[conf->nauthorize] = strdup(n->string);
-        if (conf->authorize[conf->nauthorize] == NULL) { perror("candled"); exit(1); }
-        conf->nauthorize++;
+    case ENTRY_AUTHORIZE:
+        if (!good_fp(n->string)) { bind_error("authorize wants SHA256: and 64 hexadecimal digits"); return; }
+        add_fp(&conf->authorize, &conf->nauthorize, n->string);
         break;
-    }
     case ENTRY_CANDLES:   set_str(&conf->candles, n->string); break;
     case ENTRY_BACKFILL:  set_str(&conf->backfill, n->string); break;
     case ENTRY_DATABASE:  set_str(&conf->database, n->string); break;
     case ENTRY_LIVE_BINS: set_str(&conf->live_bins, n->string); break;
     case ENTRY_HEAT_DB:   set_str(&conf->heat_db, n->string); break;
+    case ENTRY_RELAY_SERVER: conf->relay_server = n->yesno == YESNO_YES; break;
+    case ENTRY_TUNNEL_AUTHORIZED: set_str(&conf->tunnel_authorized, n->string); break;
+    case ENTRY_TUNNEL_AUTHORIZE:
+        if (!good_fp(n->string)) { bind_error("tunnel-authorize wants SHA256: and 64 hexadecimal digits"); return; }
+        add_fp(&conf->tunnel_authorize, &conf->ntunnel_authorize, n->string);
+        break;
+    case ENTRY_RELAY:
+        if (strchr(n->string, ':') == NULL || strrchr(n->string, ':')[1] == '\0' || n->string[0] == ':') { bind_error("relay wants HOST:PORT"); return; }
+        set_str(&conf->relay, n->string);
+        break;
+    case ENTRY_RELAY_PIN:
+        if (!good_fp(n->string)) { bind_error("relay-pin wants SHA256: and 64 hexadecimal digits"); return; }
+        set_str(&conf->relay_pin, n->string);
+        break;
     default: break;
     }
 }
@@ -155,7 +179,7 @@ static int hbnf_parse_config(const char *path) {
 
 void candled_conf_init(struct candled_conf *c) {
     memset(c, 0, sizeof *c);
-    c->tls = c->insecure = c->official_klines = -1;
+    c->tls = c->insecure = c->official_klines = c->relay_server = -1;
 }
 
 void candled_conf_free(struct candled_conf *c) {
@@ -164,6 +188,9 @@ void candled_conf_free(struct candled_conf *c) {
     free(c->candles); free(c->backfill); free(c->database); free(c->live_bins); free(c->heat_db);
     for (i = 0; i < c->nauthorize; i++) free(c->authorize[i]);
     free(c->authorize);
+    free(c->tunnel_authorized); free(c->relay); free(c->relay_pin);
+    for (i = 0; i < c->ntunnel_authorize; i++) free(c->tunnel_authorize[i]);
+    free(c->tunnel_authorize);
     candled_conf_init(c);
 }
 

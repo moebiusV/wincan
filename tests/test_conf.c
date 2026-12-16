@@ -13,9 +13,10 @@ static const char *at(const char *dir, const char *name) { snprintf(path, sizeof
 
 int main(void)
 {
-    static const char *accept[] = { "empty.conf", "minimal.conf", "full.conf", "continuation.conf" };
+    static const char *accept[] = { "empty.conf", "minimal.conf", "full.conf", "continuation.conf", "relay.conf" };
     static const char *reject[] = { "unknown-directive.conf", "port-too-big.conf", "port-zero.conf", "bad-fingerprint.conf",
-                                    "missing-argument.conf", "unterminated-string.conf", "bad-flag.conf" };
+                                    "missing-argument.conf", "unterminated-string.conf", "bad-flag.conf",
+                                    "relay-no-port.conf", "relay-bad-pin.conf", "tunnel-bad-fingerprint.conf" };
     struct candled_conf c;
     size_t i;
     sd = getenv("srcdir"); if (!sd) sd = ".";
@@ -56,7 +57,18 @@ int main(void)
     CHECK(c.candles && !strcmp(c.candles, "/var/lib/candled/candles"), "a continued line");
     candled_conf_free(&c);
 
+    candled_conf_init(&c);
+    CHECK(c.relay_server == -1 && c.relay == NULL && c.relay_pin == NULL && c.tunnel_authorized == NULL, "init leaves the relay settings unset");
+    CHECK(candled_conf_parse(at("accept", "relay.conf"), &c) == 0, "relay.conf");
+    CHECK(c.relay && !strcmp(c.relay, "relay.example.org:8767"), "relay");
+    CHECK(c.relay_pin && !strncmp(c.relay_pin, "SHA256:0011", 11), "relay-pin");
+    CHECK(c.relay_server == 1, "relay-server");
+    CHECK(c.tunnel_authorized && !strcmp(c.tunnel_authorized, "/etc/candled/tunnel-authorized"), "tunnel-authorized");
+    CHECK(c.ntunnel_authorize == 2 && !strncmp(c.tunnel_authorize[1], "SHA256:0123", 11), "two tunnel-authorize lines");
+    CHECK(c.nauthorize == 0, "tunnel-authorize is not authorize");
+    candled_conf_free(&c);
+
     if (fails) { printf("%d failed\n", fails); return 1; }
-    printf("all %d config checks passed\n", (int)(sizeof accept / sizeof *accept + sizeof reject / sizeof *reject) + 18);
+    printf("all %d config checks passed\n", (int)(sizeof accept / sizeof *accept + sizeof reject / sizeof *reject) + 25);
     return 0;
 }

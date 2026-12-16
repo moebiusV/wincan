@@ -23,6 +23,12 @@ struct candled_conf {
     char  **authorize;                 /* fingerprints given in the file itself: "SHA256:<64 hex digits>" */
     size_t  nauthorize;
     char   *candles, *backfill, *database, *live_bins, *heat_db;
+    int     relay_server;              /* 1: this candled is a public relay (candled(8), THE RELAY); -1 not set */
+    char   *tunnel_authorized;         /* relay: the file of the fingerprints of the keys that may be the source of the candles */
+    char  **tunnel_authorize;          /* the same, given in the file itself */
+    size_t  ntunnel_authorize;
+    char   *relay;                     /* home: HOST:PORT of the relay to dial */
+    char   *relay_pin;                 /* home: the SHA-256 fingerprint of the relay's certificate */
 };
 
 /* Fill in "not set" everywhere. */
