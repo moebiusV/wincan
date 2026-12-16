@@ -1,4 +1,12 @@
 Unreleased
+  A price that has stood still is said so.  When a collector loses its connection to the exchange it goes on writing forward-filled candles, so the
+  chart's clock ran on and the header price, the last trade of minutes ago, looked fresh (the candles still moved, from the exchange's official candles).
+  candled now sends price_age_ms, the time since the last trade, with every /candles answer; after a minute without one it sends the mark price instead,
+  if that is fresh, and logs "no trades for PAIR since ..." once, and "trades again" when they return.  wincan shows the header price dim, with its age
+  (4m, 2h), when the age is over a minute.  An older candled sends no price_age_ms and wincan shows the price as before.
+  wincan says what failed: "the server is slow to answer", "cannot reach the server", "the connection to the server was lost", or an error number, and
+  keeps "the server refused this key (not authorized?)" for the real case; it used that message for every failed request, so a slow server looked like a
+  refused key.  candled logs an answer that took over two seconds ("slow answer: ...").
   candled run by a user follows the XDG Base Directory rules: its configuration and key in $XDG_CONFIG_HOME/candled
   (~/.config/candled), its candles in $XDG_DATA_HOME/candled (~/.local/share/candled).  Root, and a user with no configuration of
   their own on a system that has one, use /etc/candled and /var/lib/candled as before.  install-candled.sh --user installs there and

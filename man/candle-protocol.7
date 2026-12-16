@@ -28,7 +28,7 @@ the last
 bars (at most 1200; a gap in the data leaves no bar) of a timeframe, oldest first, as
 .RS
 .nf
-{"pair", "tf", "price", "age_ms", "complete", "n",
+{"pair", "tf", "price", "age_ms", "price_age_ms", "complete", "n",
  "t":[...], "o":[...], "h":[...], "l":[...], "c":[...], "v":[...]}
 .fi
 .RE
@@ -39,6 +39,10 @@ is the start of each bar in seconds since the epoch;
 is the last close;
 .B age_ms
 is the time since the collector's last candle (a collector that has stopped shows a growing age);
+.B price_age_ms
+is the time since the last trade (older candled: absent).  A collector that has lost the exchange keeps writing forward-filled candles, so its
+.B age_ms
+stays small while the price stands still; after 60 seconds without a trade candled sends the mark price instead, when it has a fresh one, and its age;
 .B complete
 is false while the older history is still being read.
 .B sig
@@ -47,7 +51,7 @@ is a signature of the last two bars.  A client that polls sends it back as
 with a small
 .BR n ,
 usually 2: if nothing has changed (as in a second without a trade) the answer is only
-.B {"unchanged":true,"sig":...,"price":...,"age_ms":...,"complete":...}\fR,
+.B {"unchanged":true,"sig":...,"price":...,"age_ms":...,"price_age_ms":...,"complete":...}\fR,
 otherwise the last
 .I n
 bars, to be merged by their start times into what the client already has.

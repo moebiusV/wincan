@@ -82,6 +82,24 @@ one line is appended to
 With no settings yet, wincan asks where the candles come from (a small box: the address of the candle server, \fBhttps://HOST:8766\fR).  If that server is https:// and this computer has no key, it offers to make one: Windows' own key storage makes an ECDSA P\-256 key that cannot be copied out, wincan puts a self\-signed certificate for it in the user's personal certificate store, writes its thumbprint to wincan.ini (\fBclient_cert\fR) and its SHA\-256 fingerprint to \fBclient\-fingerprint.txt\fR beside it, and puts \fBcandled \-\-authorize SHA256:...\fR on the clipboard: the server's administrator runs that command, and wincan connects.  Answering no is remembered (\fBkey_prompt\fR in wincan.ini); \fB\-\-gen\-key\fR makes the key whenever it is wanted.
 .PP
 Plain HTTP (a server written without https://) is for this computer only: wincan refuses it for any other host, as candled does.  There is no fallback from https to plain HTTP.
+.SH MESSAGES AND A STALE PRICE
+When the window cannot get candles it says why:
+.B the server is slow to answer
+(a timeout),
+.B cannot reach the server
+(no route, no name, nothing listening),
+.B the connection to the server was lost
+(a connection that had been answering broke),
+.B the server refused this key (not authorized?)
+(the TLS connection was refused before it answered: candled logs each real refusal with the key's fingerprint, so look there first),
+or
+.B no answer from the server (error N)
+with Windows' error number.
+.PP
+The price at the top right is the last trade.  If candled says the last trade is over a minute old (its
+.B price_age_ms
+field, see candle\-protocol(7)) the price is drawn dim, with its age (4m, 2h) at its left: the candles may still move, since they also come from the exchange's own
+candles, but the collector behind candled has probably lost its connection to the exchange.  candled sends the mark price instead when it has a fresh one.
 .SH ONE COPY
 Only one copy runs: starting a second finds the first, shows its window (it may be hidden in the tray) and exits.
 .SH OPTIONS

@@ -72,9 +72,9 @@ static struct {
     /* data (under cs) */
     CRITICAL_SECTION cs;
     int    n; double t[MAX_BARS], o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS];
-    double price, mark; double age_ms; int complete, have, failed;      /* mark: the exchange's mark price, 0 if none */
+    double price, mark; double age_ms, price_age_ms; int complete, have, failed;      /* mark: the exchange's mark price, 0 if none */
     char   data_pair[24]; int data_tf;
-    struct { char pair[24]; int tf, n, complete, need_full; double t[MAX_BARS], o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS], price, mark, age_ms; DWORD when, full_when; char sig[24]; } *cache; int ncache;      /* every timeframe looked at is kept, so going back to one is instant */
+    struct { char pair[24]; int tf, n, complete, need_full; double t[MAX_BARS], o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS], price, mark, age_ms, price_age_ms; DWORD when, full_when; char sig[24]; } *cache; int ncache;      /* every timeframe looked at is kept, so going back to one is instant */
     char   ip[64];                       /* the server's address, found once: resolving a .local name takes a third of a second */
     HANDLE wake; volatile int quit;
     /* ui */
@@ -443,11 +443,27 @@ static void resolve(void)
 static HINTERNET g_sess, g_conn;                  /* kept open: one connection, reused for every request */
 static volatile LONG g_reset;                     /* set when the machine wakes from sleep: the old connection is dead, whatever it looks like */
 
+static int g_answered;                            /* the connection has answered a request: when it breaks later, that is not a refused key */
+
 static void http_close(void)
 {
     if (g_conn) WinHttpCloseHandle(g_conn);
     if (g_sess) WinHttpCloseHandle(g_sess);
-    g_conn = g_sess = NULL;
+    g_conn = g_sess = NULL; g_answered = 0;
+}
+
+/* what a failed WinHTTP call means, in words: a slow or lost server must not be reported as a refused key (candled logs every real refusal) */
+static void net_error(DWORD e)
+{
+    const char *refused = "the server refused this key (not authorized?)";
+    switch (e) {
+    case ERROR_WINHTTP_TIMEOUT: snprintf(A.err, sizeof A.err, "the server is slow to answer"); break;
+    case ERROR_WINHTTP_CANNOT_CONNECT: case ERROR_WINHTTP_NAME_NOT_RESOLVED: snprintf(A.err, sizeof A.err, "cannot reach the server"); break;
+    case ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED: case ERROR_WINHTTP_SECURE_FAILURE: snprintf(A.err, sizeof A.err, "%s", refused); break;
+    case ERROR_WINHTTP_CONNECTION_ERROR:             /* with TLS 1.3 a server that does not know the key drops a NEW connection only after the handshake looked complete */
+        snprintf(A.err, sizeof A.err, "%s", g_answered ? "the connection to the server was lost" : refused); break;
+    default: snprintf(A.err, sizeof A.err, "no answer from the server (error %lu)", (unsigned long)e); break;
+    }
 }
 
 static char *http_get(const char *path)
@@ -477,15 +493,19 @@ static char *http_get(const char *path)
     }
     if (r && (!A.tls || g_client_cert)) {
         sent = WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-        if (!sent && A.tls && GetLastError() == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED) {
+        DWORD le = sent ? 0 : GetLastError();
+        if (!sent && A.tls && le == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED) {
             WinHttpSetOption(r, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, (LPVOID)g_client_cert, sizeof(CERT_CONTEXT));
             sent = WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+            le = sent ? 0 : GetLastError();
         }
-        if (sent && A.tls && !check_pin(r)) sent = 0;                                   /* not the server we pinned */
-        else if (!sent && A.tls && !A.err[0]) snprintf(A.err, sizeof A.err, "the server refused this key (not authorized?)");
+        if (sent && A.tls && !check_pin(r)) sent = 0;                                   /* not the server we pinned (check_pin said so) */
+        else if (!sent) net_error(le);
     }
-    if (r && sent && WinHttpReceiveResponse(r, NULL)) {
-        A.err[0] = 0;
+    int got_resp = 0; DWORD rle = 0;
+    if (r && sent) { got_resp = WinHttpReceiveResponse(r, NULL); if (!got_resp) rle = GetLastError(); }
+    if (got_resp) {
+        A.err[0] = 0; g_answered = 1;
         DWORD code = 0, sz = sizeof code;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &code, &sz, NULL);
         size_t cap = 8192, len = 0; char *buf = malloc(cap);
@@ -495,9 +515,10 @@ static char *http_get(const char *path)
             if (cap - len < 4096) { cap *= 2; char *n = realloc(buf, cap); if (!n) { free(buf); buf = NULL; break; } buf = n; }
         }
         if (buf) { buf[len] = 0; if (code == 200) out = buf; else free(buf); }
-    } else if (r && sent && A.tls && !A.err[0]) {
-        /* with TLS 1.3 the handshake looks complete to the client before the server has looked at its key: a server that does not know the key drops the connection here */
-        snprintf(A.err, sizeof A.err, "the server refused this key (not authorized?)");
+    } else if (r && sent) {
+        /* with TLS 1.3 the handshake looks complete to the client before the server has looked at its key: a server that does not know the key drops a new connection here
+         * (net_error); a timeout or a lost connection is said as that */
+        net_error(rle);
     }
     if (r) WinHttpCloseHandle(r);
     if (!ok) http_close();                          /* the connection broke: start again, with the name looked up anew */
@@ -669,11 +690,11 @@ static DWORD WINAPI worker(LPVOID arg)
         EnterCriticalSection(&A.cs);
         if (b) {
             { static char saved_ip[64]; if (A.ip[0] && strcmp(saved_ip, A.ip)) { snprintf(saved_ip, sizeof saved_ip, "%s", A.ip); PostMessage(A.hwnd, WM_APP + 4, 0, 0); } }
-            double price = get_num(b, "price"), mark = get_num(b, "mark"), age = get_num(b, "age_ms"); int complete = strstr(b, "\"complete\":true") != NULL;
+            double price = get_num(b, "price"), mark = get_num(b, "mark"), age = get_num(b, "age_ms"), page = get_num(b, "price_age_ms"); int complete = strstr(b, "\"complete\":true") != NULL;
             char nsig[24] = ""; get_str(b, "sig", nsig, sizeof nsig);
             int slot = find_slot(pair, tf);
             if (strstr(b, "\"unchanged\":true") && slot >= 0) {                      /* nothing moved: only the age and the price may have */
-                A.cache[slot].price = price > 0 ? price : A.cache[slot].price; A.cache[slot].mark = mark; A.cache[slot].age_ms = age; A.cache[slot].complete = complete;
+                A.cache[slot].price = price > 0 ? price : A.cache[slot].price; A.cache[slot].mark = mark; A.cache[slot].age_ms = age; A.cache[slot].price_age_ms = page; A.cache[slot].complete = complete;
                 A.failed = 0;
             } else {
                 int n = get_arr(b, "t", t, MAX_BARS);
@@ -705,7 +726,7 @@ static DWORD WINAPI worker(LPVOID arg)
                         A.cache[slot].n = n; A.cache[slot].need_full = 0; A.cache[slot].full_when = GetTickCount();
                     }
                     snprintf(A.cache[slot].sig, sizeof A.cache[slot].sig, "%s", nsig);
-                    A.cache[slot].complete = complete; A.cache[slot].price = price; A.cache[slot].mark = mark; A.cache[slot].age_ms = age; A.cache[slot].when = GetTickCount();
+                    A.cache[slot].complete = complete; A.cache[slot].price = price; A.cache[slot].mark = mark; A.cache[slot].age_ms = age; A.cache[slot].price_age_ms = page; A.cache[slot].when = GetTickCount();
                     A.failed = 0;
                 } else A.failed = 1;
             }
@@ -914,7 +935,7 @@ static void paint(HDC dc, int W, int H)
     char pair[24]; snprintf(pair, sizeof pair, "%s", A.pair);
     int tf = A.tf, n = A.have && !strcmp(A.data_pair, pair) && A.data_tf == A.tf ? A.n : 0;
     int failed = A.failed, have = A.have, complete = A.complete;
-    double price = A.price, age = A.age_ms;
+    double price = A.price, age = A.age_ms, page = A.price_age_ms;
     double pnl_price = A.mark > 0 ? A.mark : A.price;                   /* the P&L is at the mark price, which moves every second, like KuCoin's; the header shows the last trade */
     static double t[MAX_BARS], o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS];
     memcpy(t, A.t, sizeof t); memcpy(o, A.o, sizeof o); memcpy(h, A.h, sizeof h); memcpy(l, A.l, sizeof l); memcpy(c, A.c, sizeof c); memcpy(v, A.v, sizeof v);
@@ -926,7 +947,15 @@ static void paint(HDC dc, int W, int H)
     snprintf(buf, sizeof buf, "%s  %s", pair, TFS[tf]);
     text(dc, fb, COL_TXT, U(6), U(2), buf, 0);
     int hdr_l = U(6) + text_w(dc, fb, buf), hdr_r = W - U(6);                    /* where the header's own text ends at the left, and begins at the right */
-    if (n > 0) { fmt_price(price, buf, sizeof buf); text(dc, fp, COL_TXT, W - U(6), U(1), buf, 1); hdr_r = W - U(6) - text_w(dc, fp, buf); }
+    if (n > 0) {
+        int stale = page > 60000;                                                /* no trade for a minute: the price may be the last one before the feed died; dim, with its age */
+        fmt_price(price, buf, sizeof buf); text(dc, fp, stale ? COL_DIM : COL_TXT, W - U(6), U(1), buf, 1); hdr_r = W - U(6) - text_w(dc, fp, buf);
+        if (stale) {
+            int sec = (int)(page / 1000);
+            if (sec < 3600) snprintf(buf2, sizeof buf2, "%dm", sec / 60); else if (sec < 86400) snprintf(buf2, sizeof buf2, "%dh", sec / 3600); else snprintf(buf2, sizeof buf2, "%dd", sec / 86400);
+            text(dc, fs, COL_ENTRY, hdr_r - U(5), U(5), buf2, 1); hdr_r -= U(5) + text_w(dc, fs, buf2);
+        }
+    }
     int top = U(22), bot = H - U(55);                       /* under the chart: the trailing stop line, then the figures */
     lay_ok = 0;
     int hsel = -1;                                                  /* the heat bar under the mouse (side * 20 + i), when the mouse is in the strip */
@@ -1348,7 +1377,7 @@ static void show_cached(void)
     A.have = 0; A.n = 0;
     for (int i = 0; i < A.ncache; i++) if (A.cache[i].tf == A.tf && !strcmp(A.cache[i].pair, A.pair)) {
         memcpy(A.t, A.cache[i].t, sizeof A.t); memcpy(A.o, A.cache[i].o, sizeof A.o); memcpy(A.h, A.cache[i].h, sizeof A.h); memcpy(A.l, A.cache[i].l, sizeof A.l); memcpy(A.c, A.cache[i].c, sizeof A.c); memcpy(A.v, A.cache[i].v, sizeof A.v);
-        A.n = A.cache[i].n; A.price = A.cache[i].price; A.mark = A.cache[i].mark; A.age_ms = A.cache[i].age_ms; A.complete = A.cache[i].complete; A.have = 1;
+        A.n = A.cache[i].n; A.price = A.cache[i].price; A.mark = A.cache[i].mark; A.age_ms = A.cache[i].age_ms; A.price_age_ms = A.cache[i].price_age_ms; A.complete = A.cache[i].complete; A.have = 1;
         snprintf(A.data_pair, sizeof A.data_pair, "%s", A.pair); A.data_tf = A.tf;
         break;
     }

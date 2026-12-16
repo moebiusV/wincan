@@ -43,7 +43,7 @@ static const char *heatdb = NULL;      /* the liquidation-map database: order-bo
 static const char *dir = ".", *dir2 = NULL, *dbpath = NULL, *binsdir = NULL;      /* the files of the live collector, the backfill files (spot), and the database whose candles table is authoritative */
 /* the sources of a coin, in order: the live files (100 ms ticks), the database, the websocket daemon's bins (closed minutes), the backfill files */
 #define NSRC 5
-typedef struct { char name[24]; Series s[NSRC]; int has[NSRC]; time_t checked; volatile int64_t last_req_ms, last_refresh_ms; volatile int64_t rest_ms; volatile double mark; volatile int64_t mark_ms; } Coin;
+typedef struct { char name[24]; Series s[NSRC]; int has[NSRC]; time_t checked; volatile int64_t last_req_ms, last_refresh_ms; volatile int64_t rest_ms; volatile double mark; volatile int64_t mark_ms; volatile int stalled; } Coin;
 static int rest_enabled;
 static char dbnames[MAX_PAIRS][24]; static int ndbnames; static pthread_mutex_t dbnames_mu = PTHREAD_MUTEX_INITIALIZER;
 static Coin coins[MAX_PAIRS];
@@ -373,12 +373,20 @@ static ssize_t conn_write(int fd, const void *b, size_t n)
     return write(fd, b, n);
 }
 
+static __thread int64_t req_t0;                 /* when this connection's current request was understood (0: none being timed) */
+static __thread char req_what[80];              /* its path and query, for the log */
+static void logmsg(const char *fmt, ...);
+
 static void respond(int fd, int code, const char *status, const char *body, int len)
 {
     char head[256];
     int h = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nKeep-Alive: timeout=60\r\n\r\n", code, status, len);
-    if (conn_write(fd, head, (size_t)h) < 0) return;
-    for (int off = 0; off < len; ) { ssize_t w = conn_write(fd, body + off, (size_t)(len - off)); if (w <= 0) return; off += (int)w; }
+    int ok = conn_write(fd, head, (size_t)h) >= 0;
+    for (int off = 0; ok && off < len; ) { ssize_t w = conn_write(fd, body + off, (size_t)(len - off)); if (w <= 0) ok = 0; else off += (int)w; }
+    if (req_t0) {                               /* an answer that took over two seconds is said in the log: a slow machine or a slow network, not a refused key */
+        int64_t dt = now_ms() - req_t0; req_t0 = 0;
+        if (dt > 2000) logmsg("slow answer: %s took %.1f s%s", req_what, (double)dt / 1000.0, ok ? "" : " (the client went away)");
+    }
 }
 
 /* GET /heat?pair=ZEC: the modelled liquidation ladder, one bucket per percentage point (0-1 .. 19-20 per cent from the price), longs below, shorts above.
@@ -461,6 +469,23 @@ static int heat_json(const char *pair, char *body, size_t cap, int *code)
 }
 
 /* one request; returns 1 to keep the connection for the next */
+/*
+ * A tick feed whose collector has lost the exchange keeps writing forward-filled candles: its clock runs, its price stands still, and age_ms says "fresh".  price_age_ms is
+ * the time since the last trade.  After a minute without one, the mark price (fetched by official_thread, which works through the exchange's REST API even then) is the better
+ * price, if it is fresh; either way the change is said once in the log.
+ */
+static void feed_check(Coin *c, Out *out)
+{
+    int64_t t = now_ms(), since = t - out->price_age_ms;
+    int stale = out->price_age_ms > 60000;
+    if (stale && c->mark > 0 && t - c->mark_ms < 15000) { out->price = (float)c->mark; out->price_age_ms = t - c->mark_ms; }
+    if (stale != c->stalled) {
+        c->stalled = stale;
+        if (stale) { time_t s = (time_t)(since / 1000); char hm[16]; struct tm tmv; strftime(hm, sizeof hm, "%H:%M:%S", localtime_r(&s, &tmv)); logmsg("no trades for %s since %s (collector stalled?)", c->name, hm); }
+        else logmsg("trades again for %s", c->name);
+    }
+}
+
 static int handle(int fd, char *body, size_t bodycap, Out *out)
 {
     char req[2048]; ssize_t got = 0;
@@ -476,6 +501,7 @@ static int handle(int fd, char *body, size_t bodycap, Out *out)
     if (!sp) { respond(fd, 400, "Bad Request", "{\"error\":\"bad request\"}", 23); return 0; }
     *sp = 0;
     char *q = strchr(path, '?'); if (q) *q++ = 0;
+    req_t0 = now_ms(); snprintf(req_what, sizeof req_what, "%.40s%s%.30s", path, q ? "?" : "", q ? q : "");
     if (!strcmp(path, "/pairs")) { int n = pairs_json(body, bodycap); respond(fd, 200, "OK", body, n); return 1; }
     if (!strcmp(path, "/candles")) {
         char pair[40] = "", tfs[16] = "1m", ns[16] = "60", seen[24] = "";
@@ -488,15 +514,16 @@ static int handle(int fd, char *body, size_t bodycap, Out *out)
         { int64_t t = now_ms(); if (t - c->last_req_ms >= 5000) refresh_coin(c);       /* nobody was watching: it is up to a minute old */
           c->last_req_ms = t; }
         { Series *l[NSRC]; coin_list(c, l); series_queryN(l, NSRC, tf, n, now_ms(), out); }
+        feed_check(c, out);
         char sig[24]; signature(out, sig);
         if (seen[0] && !strcmp(seen, sig)) {                       /* nothing changed since the client's last answer: a few bytes only */
-            int u = snprintf(body, bodycap, "{\"pair\":\"%s\",\"tf\":\"%s\",\"unchanged\":true,\"sig\":\"%s\",\"price\":%.8g,\"mark\":%.8g,\"age_ms\":%lld,\"complete\":%s}",
-                             pair, tfs, sig, (double)out->price, (double)c->mark, (long long)out->age_ms, out->complete ? "true" : "false");
+            int u = snprintf(body, bodycap, "{\"pair\":\"%s\",\"tf\":\"%s\",\"unchanged\":true,\"sig\":\"%s\",\"price\":%.8g,\"mark\":%.8g,\"age_ms\":%lld,\"price_age_ms\":%lld,\"complete\":%s}",
+                             pair, tfs, sig, (double)out->price, (double)c->mark, (long long)out->age_ms, (long long)out->price_age_ms, out->complete ? "true" : "false");
             respond(fd, 200, "OK", body, u);
             return 1;
         }
-        int o = snprintf(body, bodycap, "{\"pair\":\"%s\",\"tf\":\"%s\",\"sig\":\"%s\",\"price\":%.8g,\"mark\":%.8g,\"age_ms\":%lld,\"complete\":%s,\"n\":%d,",
-                         pair, tfs, sig, (double)out->price, (double)c->mark, (long long)out->age_ms, out->complete ? "true" : "false", out->n);
+        int o = snprintf(body, bodycap, "{\"pair\":\"%s\",\"tf\":\"%s\",\"sig\":\"%s\",\"price\":%.8g,\"mark\":%.8g,\"age_ms\":%lld,\"price_age_ms\":%lld,\"complete\":%s,\"n\":%d,",
+                         pair, tfs, sig, (double)out->price, (double)c->mark, (long long)out->age_ms, (long long)out->price_age_ms, out->complete ? "true" : "false", out->n);
         arr(body, bodycap, &o, "t", NULL, out->t, out->n); o += snprintf(body + o, bodycap - (size_t)o, ",");
         arr(body, bodycap, &o, "o", out->o, NULL, out->n); o += snprintf(body + o, bodycap - (size_t)o, ",");
         arr(body, bodycap, &o, "h", out->h, NULL, out->n); o += snprintf(body + o, bodycap - (size_t)o, ",");

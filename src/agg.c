@@ -144,6 +144,7 @@ static int64_t fold(Series *s, const unsigned char *b, const int64_t *offs, int6
         if (is_marker(&r)) { t = marker_ms(&r); continue; }
         int64_t tc = t; t += REC_MS;
         if (!sane(&r)) continue;                                                  /* garbage: not a candle */
+        if (r.N != 0 && tc > s->last_trade_ms) s->last_trade_ms = tc;             /* a trade, not a forward-filled candle */
         if (!(r.V >= 0 && r.V < 1e13f)) r.V = 0;                                  /* a garbage volume does not spoil the price */
         int64_t m = floor_div(tc, 60000);
         if (have && m != curmin) { merge(s, curmin, &cur, before); have = 0; }
@@ -597,7 +598,10 @@ void series_queryN(Series **l, int cnt, int tf, int n, int64_t now_ms, Out *out)
         if (l[i]->base_min < oldest) oldest = l[i]->base_min;
         if (!l[i]->history_done) complete = 0;
     }
-    if (lead) { out->price = lead->price; out->age_ms = now_ms - lead->next_ms; }
+    if (lead) {
+        out->price = lead->price; out->age_ms = now_ms - lead->next_ms;
+        out->price_age_ms = now_ms - (lead->last_trade_ms ? lead->last_trade_ms : lead->next_ms);       /* the database and the minute files know only where their newest minute ends */
+    }
     out->complete = complete;
     if (lastmin != INT64_MIN) {
         int64_t step = tf, off = (tf == 10080) ? 5760 : 0;                   /* weeks begin on Monday: 1970-01-05 */

@@ -161,6 +161,16 @@ A client that connects without a certificate, or with one that is not on the lis
 Plain HTTP, which has no keys, is only for a loopback address unless
 .B insecure
 is said.
+.SH LOG
+candled logs (to the system log when it runs in the background, else to the standard error) the refusals above, and these:
+.TP
+.B slow answer: REQUEST took N s
+an answer that took over two seconds from the request being read to the last byte sent: a busy machine or a slow network, not a refused key.
+.TP
+.B no trades for PAIR since TIME (collector stalled?)
+the live feed of a pair has had no trade for a minute (a collector whose connection to the exchange died goes on writing forward-filled candles); candled then sends the mark price, if it has a fresh one, and the age of the price.  Said once;
+.B trades again for PAIR
+when they return.
 .SH ENVIRONMENT
 .TP
 .B XDG_CONFIG_HOME

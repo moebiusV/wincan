@@ -84,6 +84,7 @@ static void check_file(const char *label, int markers)
     snprintf(name, sizeof name, "%s: last 5m volume", label); CHECK(name, fabs(o.v[o.n - 1] - V) < 1e-2);
     snprintf(name, sizeof name, "%s: price", label); CHECK(name, fabs(o.price - mk(N - 1).C) < 1e-4);
     snprintf(name, sizeof name, "%s: age", label); CHECK(name, o.age_ms >= 1400 && o.age_ms <= 1700);
+    snprintf(name, sizeof name, "%s: price age", label); CHECK(name, o.price_age_ms >= 1400 && o.price_age_ms <= 1700);
 
     Out h1, m5; series_query(&s, 60, 2, now, &h1); series_query(&s, 5, 40, now, &m5);
     double hv = 0; int cnt = 0;
@@ -475,6 +476,30 @@ static void check_official(void)
     series_close(&sf); series_close(&sb); series_close(&sr); unlink(pf); unlink(pb);
 }
 
+/* a collector that has lost the exchange keeps writing forward-filled candles (N == 0): the clock runs on, so age_ms stays small, but price_age_ms says when the last trade was */
+static void check_stall(void)
+{
+    const char *p = "/tmp/wincan-test3.bin";
+    unlink(p);
+    long trades = 6000, fills = 3000; long long t0 = 1700000040000LL;
+    FILE *f = fopen(p, "wb");
+    for (long i = 0; i < trades + fills; i++) {
+        if (i % 600 == 0) marker(f, t0 + i * 100LL);
+        Rec r = mk(i < trades ? i : trades - 1); if (i >= trades) r.N = 0; frame(f, &r);
+    }
+    fclose(f);
+    long long end_ms = t0 + (trades + fills) * 100LL;                  /* the time after the last candle */
+    set_mtime(p, end_ms);
+    Series s; series_open(&s, p, 20000);
+    CHECK("stall: tail", series_tail(&s, 20000) == 0);
+    Out o; series_query(&s, 1, 20, end_ms + 100, &o);
+    CHECK("stall: the clock runs on (age_ms small)", o.age_ms >= 0 && o.age_ms < 1000);
+    CHECK("stall: the price is the last trade's", fabs(o.price - mk(trades - 1).C) < 1e-4);
+    CHECK("stall: price_age_ms is the time since the last trade", o.price_age_ms > 299000 && o.price_age_ms < 301500);
+    series_close(&s);
+    unlink(p);
+}
+
 int main(void)
 {
     check_official();
@@ -487,6 +512,7 @@ int main(void)
     check_garbage();
     check_backfill();
     check_break();
+    check_stall();
     check_file("with markers", 1);
     check_file("without markers", 0);
     CHECK("tf names", tf_minutes("1w") == 10080 && tf_minutes("4h") == 240 && tf_minutes("7m") == 0);

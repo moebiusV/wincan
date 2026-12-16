@@ -46,6 +46,7 @@ typedef struct {
     int64_t         db_min_ts, db_last_ts, db_lo_ts;       /* seconds: the oldest row of the pair, the newest loaded, the oldest loaded */
     int64_t         last_check_ms;
     int64_t         partial_min;      /* the first minute of a file that began mid-minute: used only if no other source has that minute */
+    int64_t         last_trade_ms;    /* a tick file: the time of its newest record with trades (the others are forward-filled); 0 if none seen */
 } Series;
 
 typedef struct {
@@ -53,6 +54,7 @@ typedef struct {
     int     complete;                 /* 1 when the older history has all been folded in */
     float   price;
     int64_t age_ms;                   /* now minus the file's modification time */
+    int64_t price_age_ms;             /* how old the price is: now minus the newest trade (a tick file's clock runs on when its collector has lost the exchange, so age_ms does not show that) */
     int64_t t[MAX_BARS];              /* start of each bar, seconds since the epoch (UTC) */
     float   o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS];
 } Out;
