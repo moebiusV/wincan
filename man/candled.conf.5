@@ -123,27 +123,6 @@ the home candled's key.  Default
 .TP
 .BI tunnel\-authorize " SHA256:HEX"
 a key let in as the source by the file itself.  May be repeated.
-.TP
-.BI light\-listen " ADDRESS"
-serve the light link on this IPv4 address, usually 127.0.0.1, to which
-.B ssh \-R
-brings the clients (see
-.BR candled (8),
-THE LIGHT LINK).  Without it there is no light link.  Not on a relay.
-.TP
-.BI light\-port " N"
-its TCP port.  Default 8768.
-.TP
-.BI light\-keys " FILE"
-the file of its keys,
-.BR candled\-light\-keys (5).
-Default
-.IR CONFDIR/light\-keys .
-.TP
-.BI light\-public " HOST:PORT"
-what clients connect to (the box's public name and port); written into the copy that
-.B candled \-\-light\-new\-key
-prints.
 .PP
 A candled is a relay or dials one, not both.  The meaning of each is that of the option of the same name in
 .BR candled (8).

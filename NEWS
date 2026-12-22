@@ -1,3 +1,8 @@
+wincan 1.4.0 (2026-12-21)
+  The light link is removed (light://, the light-* settings and --light-* options, candled-light-keys(5)); it is now a tool of its own,
+  rushlight (https://github.com/moebiusV/rushlight).  A light-listen line left in candled.conf is an error.  A box that has only sshd needs
+  none of it: ssh -R carries candled's TLS port as it is (INSTALL section 4).
+
 wincan 1.3.1 (2026-12-21)
   c opens a panel in the window to change the candle server and its port, edited as a trade is.
 

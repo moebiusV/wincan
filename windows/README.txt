@@ -17,12 +17,6 @@ what the server's administrator tells you (candled --fingerprint prints the pin)
 computer's key (an ECDSA P-256 certificate in your personal certificate store, not exportable) and prints its
 fingerprint; the administrator authorizes it with   candled --authorize SHA256:...   and wincan connects.
 
-A server reached through a box that has only sshd (the light link): the person who runs the server gives you a key file.  Then
-
-    powershell -ExecutionPolicy Bypass -File install.ps1 -LightKey laptop.key -Launch
-
-takes the key (and the server's address, which is in the file) and deletes the file.  Without the installer:  wincan --light-import laptop.key
-
 Other options: -InstallDir, -SettingsDir, -Desktop, -Startup, -NoKey, -StopRunning, -Launch, -DryRun (say what would be done).
 Remove it with uninstall.ps1 (-Purge also removes the settings, the trade log and the key).
 

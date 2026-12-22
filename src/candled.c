@@ -38,7 +38,6 @@
 #include "candled_conf.h"
 #include "tls.h"
 #include "relay.h"
-#include "light_srv.h"
 
 #define MAX_PAIRS 512
 static const char *heatdb = NULL;      /* the liquidation-map database: order-book bands, open interest and long/short ratios, for /heat (candled(8) has its schema) */
@@ -698,14 +697,6 @@ static void usage(FILE *f)
 "      --relay=HOST:PORT    dial this relay, to serve the candles through it\n"
 "      --relay-pin=FINGERPRINT   the fingerprint of the relay's certificate\n"
 "\n"
-"The light link (see candled(8), THE LIGHT LINK):\n"
-"      --light-listen=ADDRESS   serve it on this address (usually 127.0.0.1, with ssh -R bringing clients to it)\n"
-"      --light-port=N       its TCP port (default 8768)\n"
-"      --light-keys=FILE    the file of its keys\n"
-"      --light-public=HOST:PORT   what clients connect to, written into the copy of a new key\n"
-"      --light-new-key=NAME make a key, add it to the key file and print the client's copy\n"
-"      --light-add-key=FILE add the key of a file a client made (- is standard input)\n"
-"\n"
 "  -h, --help               display this help and exit\n"
 "  -V, --version            output version information and exit\n"
 "\n"
@@ -742,8 +733,7 @@ static char *xdg_dir(const char *var, const char *dflt)
 int main(int argc, char **argv)
 {
     enum { O_DIR = 256, O_BACKFILL, O_DB, O_LIVE, O_HEAT, O_OFFICIAL, O_BIND, O_PORT, O_NOTLS, O_INSECURE, O_CERT, O_KEY, O_AUTHORIZED,
-           O_GENCERT, O_FORCE, O_FPR, O_AUTHORIZE, O_COMMENT, O_RELAY_SERVER, O_TUNNEL_AUTHORIZED, O_TUNNEL_AUTHORIZE, O_RELAY, O_RELAY_PIN,
-           O_LIGHT_LISTEN, O_LIGHT_PORT, O_LIGHT_KEYS, O_LIGHT_PUBLIC, O_LIGHT_NEW, O_LIGHT_ADD };
+           O_GENCERT, O_FORCE, O_FPR, O_AUTHORIZE, O_COMMENT, O_RELAY_SERVER, O_TUNNEL_AUTHORIZED, O_TUNNEL_AUTHORIZE, O_RELAY, O_RELAY_PIN };
     static const struct option longopts[] = {
         { "config", 1, 0, 'c' }, { "check-config", 0, 0, 't' }, { "daemon", 0, 0, 'D' }, { "pidfile", 1, 0, 'P' },
         { "help", 0, 0, 'h' }, { "version", 0, 0, 'V' },
@@ -753,13 +743,10 @@ int main(int argc, char **argv)
         { "gen-cert", 0, 0, O_GENCERT }, { "force", 0, 0, O_FORCE }, { "fingerprint", 0, 0, O_FPR }, { "authorize", 1, 0, O_AUTHORIZE }, { "comment", 1, 0, O_COMMENT },
         { "relay-server", 0, 0, O_RELAY_SERVER }, { "tunnel-authorized", 1, 0, O_TUNNEL_AUTHORIZED }, { "tunnel-authorize", 1, 0, O_TUNNEL_AUTHORIZE },
         { "relay", 1, 0, O_RELAY }, { "relay-pin", 1, 0, O_RELAY_PIN },
-        { "light-listen", 1, 0, O_LIGHT_LISTEN }, { "light-port", 1, 0, O_LIGHT_PORT }, { "light-keys", 1, 0, O_LIGHT_KEYS }, { "light-public", 1, 0, O_LIGHT_PUBLIC },
-        { "light-new-key", 1, 0, O_LIGHT_NEW }, { "light-add-key", 1, 0, O_LIGHT_ADD },
         { 0, 0, 0, 0 } };
     const char *cfgpath = NULL, *c_dir = NULL, *c_back = NULL, *c_db = NULL, *c_live = NULL, *c_heat = NULL, *c_bind = NULL, *c_cert = NULL, *c_key = NULL, *c_authz = NULL;
     const char *c_authorize = NULL, *c_comment = NULL, *c_pid = NULL, *c_tunnel = NULL, *c_tunnel_authorize = NULL, *c_relay = NULL, *c_relay_pin = NULL;
-    const char *c_light = NULL, *c_light_keys = NULL, *c_light_public = NULL, *c_light_new = NULL, *c_light_add = NULL;
-    int c_relay_server = -1, c_light_port = 0;
+    int c_relay_server = -1;
     int c_official = -1, c_port = 0, c_tls = -1, c_insecure = -1, check = 0, gencert = 0, force = 0, fpr = 0, daemon_mode = 0, opt;
     struct candled_conf cf; candled_conf_init(&cf);
 
@@ -778,10 +765,6 @@ int main(int argc, char **argv)
         case O_AUTHORIZE: c_authorize = optarg; break;  case O_COMMENT: c_comment = optarg; break;
         case O_RELAY_SERVER: c_relay_server = 1; break; case O_TUNNEL_AUTHORIZED: c_tunnel = optarg; break;  case O_TUNNEL_AUTHORIZE: c_tunnel_authorize = optarg; break;
         case O_RELAY: c_relay = optarg; break;       case O_RELAY_PIN: c_relay_pin = optarg; break;
-        case O_LIGHT_LISTEN: c_light = optarg; break;   case O_LIGHT_KEYS: c_light_keys = optarg; break;
-        case O_LIGHT_PORT: c_light_port = atoi(optarg); if (c_light_port < 1 || c_light_port > 65535) { fprintf(stderr, "candled: bad port %s\n", optarg); return 2; } break;
-        case O_LIGHT_PUBLIC: c_light_public = optarg; break;
-        case O_LIGHT_NEW: c_light_new = optarg; break;  case O_LIGHT_ADD: c_light_add = optarg; break;
         default: fputs("Try 'candled --help' for more information.\n", stderr); return 2;
         }
     }
@@ -808,7 +791,7 @@ int main(int argc, char **argv)
     }
     {   /* what is in force: an option, else the file, else the built-in value */
         char *d_cert = joined(confdir, "server.crt"), *d_key = joined(confdir, "server.key"), *d_authz = joined(confdir, "authorized-clients");
-        char *d_dir = joined(datadir, "candles"), *d_tunnel = joined(confdir, "tunnel-authorized"), *d_light = joined(confdir, "light-keys");
+        char *d_dir = joined(datadir, "candles"), *d_tunnel = joined(confdir, "tunnel-authorized");
         const char *bind_addr = c_bind ? c_bind : cf.listen_addr ? cf.listen_addr : "127.0.0.1";
         int port = c_port ? c_port : cf.port ? cf.port : 8766;
         const char *certfile = c_cert ? c_cert : cf.certificate ? cf.certificate : d_cert;
@@ -823,13 +806,6 @@ int main(int argc, char **argv)
         dir2 = c_back ? c_back : cf.backfill; dbpath = c_db ? c_db : cf.database; binsdir = c_live ? c_live : cf.live_bins; heatdb = c_heat ? c_heat : cf.heat_db;
         rest_enabled = c_official != -1 ? c_official : cf.official_klines != -1 ? cf.official_klines : 0;
         if (!strcmp(bind_addr, "*")) bind_addr = "0.0.0.0";
-        const char *light_addr = c_light ? c_light : cf.light_listen, *light_keys = c_light_keys ? c_light_keys : cf.light_keys ? cf.light_keys : d_light;
-        const char *light_public = c_light_public ? c_light_public : cf.light_public;
-        int light_port = c_light_port ? c_light_port : cf.light_port ? cf.light_port : 8768;
-        if (light_addr && !strcmp(light_addr, "*")) light_addr = "0.0.0.0";
-
-        if (c_light_new) return light_key_new(light_keys, c_light_new, light_public) ? 1 : 0;
-        if (c_light_add) return light_key_add(light_keys, c_light_add) ? 1 : 0;
 
         if (gencert) {
             char fp[TLS_FP_LEN];
@@ -860,7 +836,6 @@ int main(int argc, char **argv)
         if (relay_srv && relay_to) { fputs("candled: a candled is either a relay (relay-server) or dials one (relay), not both\n", stderr); return 2; }
         if (relay_to && !relay_pin) { fputs("candled: relay needs relay-pin, the fingerprint of the relay's certificate (candled --fingerprint on the relay)\n", stderr); return 2; }
         if (relay_pin && !relay_to) { fputs("candled: relay-pin without relay\n", stderr); return 2; }
-        if (relay_srv && light_addr) { fputs("candled: the light link is served by the candled that has the candles, not by a relay\n", stderr); return 2; }
         if (!tls && !is_loopback(bind_addr) && !insecure) {
             fprintf(stderr, "candled: refusing to serve plain HTTP on %s: it would be open to the network.  Use TLS, listen on 127.0.0.1, or say 'insecure yes'.\n", bind_addr);
             return 2;
@@ -869,7 +844,6 @@ int main(int argc, char **argv)
             if (relay_srv) printf("candled: the configuration is good (a relay, listening on %s:%d, TLS with client keys; the candle server dials in, its key from %s)\n", bind_addr, port, tunnelfile);
             else printf("candled: the configuration is good (listening on %s:%d, %s, candles from %s)\n", bind_addr, port, tls ? "TLS with client keys" : "plain HTTP", dir);
             if (relay_to) printf("candled: and it dials the relay %s, whose certificate it pins\n", relay_to);
-            if (light_addr) printf("candled: and it serves the light link on %s:%d, keys from %s\n", light_addr, light_port, light_keys);
             if (tls && access(certfile, R_OK) != 0) printf("candled: note: no server certificate yet at %s; make one with candled --gen-cert\n", certfile);
             return 0;
         }
@@ -892,19 +866,13 @@ int main(int argc, char **argv)
         struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
         if (inet_pton(AF_INET, bind_addr, &a.sin_addr) != 1) { fprintf(stderr, "candled: bad address %s\n", bind_addr); return 2; }
         if (bind(ls, (struct sockaddr *)&a, sizeof a) < 0 || listen(ls, 16) < 0) { perror("candled: bind"); return 1; }
-        static const RelayHooks hooks = { logmsg, serve_memory };
-        if (light_addr && light_listen(light_addr, light_port, light_keys, &hooks) != 0) return 1;
         if (daemon_mode) {                                  /* before any thread is made: the children of a fork have only the calling thread */
             if (daemon(1, 0) != 0) { perror("candled: daemon"); return 1; }
             openlog("candled", LOG_PID, LOG_DAEMON); daemonized = 1;
         }
         if (c_pid) { FILE *pf = fopen(c_pid, "w"); if (pf) { fprintf(pf, "%d\n", (int)getpid()); fclose(pf); } else logmsg("cannot write %s: %s", c_pid, strerror(errno)); }
         signal(SIGTERM, on_term); signal(SIGINT, on_term);
-        relay_init(&hooks);
-        if (light_addr) {
-            if (light_start() != 0) { logmsg("cannot start the light link"); return 1; }
-            logmsg("the light link is on %s:%d, its keys from %s", light_addr, light_port, light_keys);
-        }
+        { static const RelayHooks hooks = { logmsg, serve_memory }; relay_init(&hooks); }
         if (relay_to && relay_start_client(relay_to, relay_pin) != 0) { fprintf(stderr, "candled: bad relay %s or relay-pin\n", relay_to); return 2; }
         if (!relay_srv && rest_enabled) { curl_global_init(CURL_GLOBAL_DEFAULT); pthread_t ot; pthread_attr_t oa; pthread_attr_init(&oa); pthread_attr_setdetachstate(&oa, PTHREAD_CREATE_DETACHED); pthread_create(&ot, &oa, official_thread, NULL); pthread_attr_destroy(&oa); }
         if (!relay_srv) { pthread_t rt; pthread_attr_t ra; pthread_attr_init(&ra); pthread_attr_setdetachstate(&ra, PTHREAD_CREATE_DETACHED); pthread_create(&rt, &ra, refresher, NULL); pthread_attr_destroy(&ra); }

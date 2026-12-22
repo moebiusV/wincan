@@ -23,8 +23,7 @@ statements
 keywords {
     listen port tls insecure official-klines certificate key authorized authorize
     candles backfill database live-bins heat-db
-    relay-server tunnel-authorized tunnel-authorize relay relay-pin
-    light-listen light-port light-keys light-public yes no
+    relay-server tunnel-authorized tunnel-authorize relay relay-pin yes no
 }
 ; phrase rules skip `ws` between their elements; character rules never do (defined below)
 whitespace ws
@@ -83,10 +82,6 @@ entry  = "listen" address
        | "tunnel-authorize" string
        | "relay" string
        | "relay-pin" string
-       | "light-listen" address
-       | "light-port" int
-       | "light-keys" string
-       | "light-public" string
 
 ; the checks and the effect of each directive, in the order of the file; an error drops the directive
 action entry {
@@ -127,19 +122,6 @@ action entry {
     case ENTRY_RELAY_PIN:
         if (!good_fp(n->string)) { bind_error("relay-pin wants SHA256: and 64 hexadecimal digits"); return; }
         set_str(&conf->relay_pin, n->string);
-        break;
-    case ENTRY_LIGHT_LISTEN:
-        if (n->address == NULL || n->address[0] == '\0') { bind_error("light-listen needs an address"); return; }
-        set_str(&conf->light_listen, n->address);
-        break;
-    case ENTRY_LIGHT_PORT:
-        if (n->hyper_int < 1 || n->hyper_int > 65535) { bind_error("the port must be between 1 and 65535"); return; }
-        conf->light_port = (int)n->hyper_int;
-        break;
-    case ENTRY_LIGHT_KEYS: set_str(&conf->light_keys, n->string); break;
-    case ENTRY_LIGHT_PUBLIC:
-        if (strchr(n->string, ':') == NULL || strrchr(n->string, ':')[1] == '\0' || n->string[0] == ':') { bind_error("light-public wants HOST:PORT"); return; }
-        set_str(&conf->light_public, n->string);
         break;
     default: break;
     }
@@ -207,7 +189,6 @@ void candled_conf_free(struct candled_conf *c) {
     for (i = 0; i < c->nauthorize; i++) free(c->authorize[i]);
     free(c->authorize);
     free(c->tunnel_authorized); free(c->relay); free(c->relay_pin);
-    free(c->light_listen); free(c->light_keys); free(c->light_public);
     for (i = 0; i < c->ntunnel_authorize; i++) free(c->tunnel_authorize[i]);
     free(c->tunnel_authorize);
     candled_conf_init(c);

@@ -8,15 +8,11 @@ Layout
   src/heat.c           the simple liquidation model behind /heat
   src/tls.c            TLS, the server's certificate, fingerprints, the authorized clients and tunnel keys, the pinned outbound connection
   src/relay.c          the relay: the tunnel's frames, the relay's two kinds of connection, the home candled's dial (one I/O thread per end)
-  src/light.h          the light link: SHA-256, ChaCha20-Poly1305, X25519, the handshake and records, for candled and wincan alike, no library
-  src/light_srv.c      candled's side of it: the key commands and the listener
-  src/wincan_light.c   wincan's side of it: the sealed key and the connection
-  src/light_conf.c     the parser of the key file (GENERATED from grammars/light-keys.hbnf) ; src/frames.h the frames
   src/candled_conf.c   the parser of candled.conf (GENERATED, see below) and src/hbnf_conf.{c,h}, its runtime
   src/wincan.c         the Windows window: GDI drawing, WinHTTP, the key in the certificate store
   src/gomatch.h        the matching of the 'g' go-to box
   src/trail.h          the best trailing stop of a stretch of candles (tested by tests/test_trail.c)
-  grammars/            candled.hbnf, the grammar of candled.conf; light-keys.hbnf, of the light link's key file
+  grammars/            candled.hbnf, the grammar of candled.conf
   windows/             the PowerShell installer; linux/ the installer of the daemon; debian/ and contrib/ packaging
   tests/               unit tests (C) and the end-to-end TLS test (sh, with curl and openssl)
   man/                 candled(8), candled.conf(5), candled-data(5), candle-protocol(7), wincan(1), wincan(5)
@@ -35,8 +31,8 @@ from a fresh tarball: run it before a release.
 
 The configuration parser is generated
 --------------------------------------
-src/candled_conf.c and src/light_conf.c are made by hbnf, the parser generator meta compiler
-(https://github.com/moebiusV/hbnf), from grammars/candled.hbnf and grammars/light-keys.hbnf.  They are committed, and the build never needs hbnf.  To change what candled.conf can say:
+src/candled_conf.c is made by hbnf, the parser generator meta compiler (https://github.com/moebiusV/hbnf), from
+grammars/candled.hbnf.  It is committed, and the build never needs hbnf.  To change what candled.conf can say:
 
   1. edit grammars/candled.hbnf (a keyword, its argument, and the action that fills struct candled_conf);
   2. edit src/candled_conf.h (the field) and src/candled.c (what candled does with it);
@@ -51,8 +47,7 @@ newer hbnf.
 
 Tests
 -----
-  make fuzz-light   libFuzzer (clang) on the light link's handshake and record decoders and its key file parser.
-  make check    the light link's primitives against OpenSSL and the RFCs, and end to end (tests/test_light.sh), unit tests, the config accept/reject files, the formats test (candled-data(5): contrib/candle-writer.py writes
+  make check    unit tests, the config accept/reject files, the formats test (candled-data(5): contrib/candle-writer.py writes
                 the on-disk formats, candled reads them back), the TLS test (candled against curl and openssl: authorized,
                 unauthorized, no certificate, plain HTTP, the safety refusals) and tests/no-private.sh.
   tests/no-private.sh fails if the tree names a local user, a host, an absolute local path or a private project: use

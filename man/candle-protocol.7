@@ -106,40 +106,6 @@ home to relay, every 15 seconds, with an empty payload.
 relay to home, the answer to a ping.
 .PP
 Requests are independent and may be answered in any order; the home candled answers each as it would a client's, several at once.  A connection that has not carried a frame in either direction for 45 seconds is dead and is closed.  A type or a length that is not valid ends the connection.  The home candled has one tunnel at a time on a relay; a new one replaces the old.
-.SH THE LIGHT LINK
-A second way in, for a client that reaches candled through a plain TCP forwarder (candled(8), THE LIGHT LINK).  It uses no TLS.  Client and server share a 32 byte
-.I seed
-named by an 8 byte key id.  All numbers are big endian.
-.PP
-.nf
-client to server   "CNDL" | version 1 (1) | key id (8) | step (8) | e_c (32)        53 bytes
-server to client   step (8) | e_s (32) | tag (16)                                  56 bytes
-.fi
-.PP
-.B step
-is each side's Unix time divided by 30.  The server uses the client's, and after replying closes the connection if the two differ by more than one;
-the reply lets the client tell how far its clock is off.
-.BR e_c " and " e_s
-are X25519 public keys made for this connection; an all\-zero shared secret is refused.
-.PP
-.nf
-tk   = HMAC\-SHA256(seed, "candle light totp" | client's step)
-prk  = HKDF\-Extract(salt = tk, ikm = X25519(own secret, other's public))
-h    = SHA\-256(the client's 53 bytes | the server's step | e_s)
-k_c2s | k_s2c = HKDF\-Expand(prk, "candle light v1" | h, 64)
-.fi
-.PP
-After the handshake both directions carry records:
-.nf
-length (4) | ciphertext (length) | tag (16)
-.fi
-ChaCha20\-Poly1305 (RFC 8439); the four length bytes are the associated data; the nonce, never sent, is four zero bytes and then the record's number in that
-direction as eight bytes, little endian, from 0.  The server's
-.B tag
-in the handshake is its record 0, of no length and with no associated data, so its first record on the wire is number 1; the client's first is number 0.  A record that does not verify ends the connection.
-.PP
-The plaintext of a record is exactly one frame of THE RELAY TUNNEL, header and payload.  A client sends REQ (a GET, at most 2048 bytes) or PING and gets RESP or PONG with the same id.  A client's record may be at most 2057 bytes of plaintext, a server's 1048585.
-The server answers nothing before the client's first record verifies.  An unknown key id is answered like a known one, with a seed nobody holds.
 .SH ERRORS
 400 for a request that is wrong, 404 for an unknown pair, 405 for anything but GET, 503 when a source is not available.  A relay adds 503 when the home candled is not connected, 504 when it did not answer in 25 seconds and 502 when the tunnel broke while a request was waiting.  The body is always an object with an
 .B error

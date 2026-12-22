@@ -41,14 +41,6 @@ candles "/var/lib/candled/candles"
 # Fetch the exchange's own candles of the last minutes, and the mark price:
 # official-klines no
 
-# -- the light link (candled(8), THE LIGHT LINK) --------------------------------------------------
-# For candles away from home through a box that has only sshd: ssh -R carries this port there.  A key for each
-# wincan:  candled --light-new-key NAME
-# light-listen 127.0.0.1
-# light-port 8768
-# light-keys "/etc/candled/light-keys"
-# light-public "box.example.org:8768"      # the box, as the wincans reach it
-
 # -- the relay (candled(8), THE RELAY) -----------------------------------------------------------
 # To have the candles away from home: on a public server run a candled as a relay,
 #   relay-server yes

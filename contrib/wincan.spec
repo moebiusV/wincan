@@ -1,7 +1,7 @@
 # wincan.spec -- RPM packaging for Fedora, RHEL and relatives (candled, and the Windows files).
 # BEST EFFORT AND NOT YET TESTED on an RPM system; the Debian packaging in debian/ is the tested one.
 Name:           wincan
-Version:        1.3.1
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Candle server and Windows candle window
 License:        GPL-3.0-or-later AND ISC
@@ -74,7 +74,6 @@ fi
 %{_mandir}/man8/candled.8*
 %{_mandir}/man5/candled.conf.5*
 %{_mandir}/man5/candled-data.5*
-%{_mandir}/man5/candled-light-keys.5*
 %{_mandir}/man7/candle-protocol.7*
 
 %files windows
@@ -84,6 +83,8 @@ fi
 %{_mandir}/man5/wincan.5*
 
 %changelog
+* Mon Dec 21 2026 David Walther <david@clearbrookdistillery.com> - 1.4.0-1
+- The light link is removed.
 * Mon Dec 21 2026 David Walther <david@clearbrookdistillery.com> - 1.3.1-1
 - wincan: c configures the server and port.
 * Mon Dec 21 2026 David Walther <david@clearbrookdistillery.com> - 1.3.0-1

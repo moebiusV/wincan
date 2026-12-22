@@ -1,7 +1,7 @@
 /*
  * wincan -- a small, frameless, always-on-top candle chart window for Windows, fed by candled.
  *
- *   wincan [--server [https://|light://]HOST:PORT] [--pair BTC] [--tf 5m] [--shot FILE.bmp] [--fingerprint] [--help] [--version]
+ *   wincan [--server [https://]HOST:PORT] [--pair BTC] [--tf 5m] [--shot FILE.bmp] [--fingerprint] [--help] [--version]
  *
  * Win32 + GDI + WinHTTP (and Windows' own certificate store and CNG for the key), no other dependency.  See wincan(1).
  */
@@ -19,15 +19,13 @@
 #include <ctype.h>
 #include "gomatch.h"
 #include "trail.h"
-#include "wincan_light.h"
 #include <stdlib.h>
 #include <string.h>
-#include "light.h"
 #include <math.h>
 #include <time.h>
 
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "1.3.1"
+#define PACKAGE_VERSION "1.4.0"
 #endif
 
 #define WM_DATA     (WM_APP + 1)
@@ -59,7 +57,6 @@ static struct {
     HWND   hwnd;
     char   host[128]; int port;
     int    tls;                           /* the server is https://: the client key proves who we are, the server's certificate is pinned */
-    int    light;                         /* the server is light://: the light link (wincan_light.c), with a key of its own kind */
     char   pin[72], pin_for[200], client_cert[48];      /* the pinned SHA-256 of the server's certificate (and the server it is for); the thumbprint of the client's certificate */
     int    key_prompt, first_run;                  /* offer to make a key when there is none (the user can say no once and for all); no settings yet: ask for the server */
     char   err[96];                       /* what is wrong with the connection, in words that fit the window */
@@ -171,7 +168,7 @@ static void save_all(void)
     WritePrivateProfileStringA("wincan", "ma9", A.ind[1] ? "1" : "0", A.ini);
     WritePrivateProfileStringA("wincan", "ma200", A.ind[2] ? "1" : "0", A.ini);
     WritePrivateProfileStringA("wincan", "volcandles", A.ind[3] ? "1" : "0", A.ini);
-    snprintf(b, sizeof b, "%s%s:%d", A.tls ? "https://" : A.light ? "light://" : "", A.host, A.port); WritePrivateProfileStringA("wincan", "server", b, A.ini);
+    snprintf(b, sizeof b, "%s%s:%d", A.tls ? "https://" : "", A.host, A.port); WritePrivateProfileStringA("wincan", "server", b, A.ini);
     WritePrivateProfileStringA("wincan", "key_prompt", A.key_prompt ? "1" : "0", A.ini);
     snprintf(b, sizeof b, "%d", A.fscale); WritePrivateProfileStringA("wincan", "fullscale", b, A.ini);
     RECT r; int have_r = 0;
@@ -185,18 +182,17 @@ static void save_all(void)
 static void parse_server(const char *s)
 {
     const char *c;
-    A.tls = 0; A.light = 0;
+    A.tls = 0;
     if (!strncmp(s, "https://", 8)) { A.tls = 1; s += 8; }
-    else if (!strncmp(s, "light://", 8)) { A.light = 1; s += 8; }
     else if (!strncmp(s, "http://", 7)) s += 7;
     c = strrchr(s, ':');
     if (c) { snprintf(A.host, sizeof A.host, "%.*s", (int)(c - s), s); A.port = atoi(c + 1); }
-    else { snprintf(A.host, sizeof A.host, "%s", s); A.port = 0; }
-    if (A.port <= 0) A.port = A.light ? 8768 : 8766;
+    else { snprintf(A.host, sizeof A.host, "%s", s); A.port = 8766; }
+    if (A.port <= 0) A.port = 8766;
 }
 
 /* the scheme of the server in use: the panel shows it as fixed text, only the name and the port are typed */
-static const char *scheme_now(void) { return A.light ? "light://" : A.tls ? "https://" : "http://"; }
+static const char *scheme_now(void) { return A.tls ? "https://" : "http://"; }
 
 /* ---------------------------------------------------------------- the key and the pin */
 
@@ -256,11 +252,9 @@ static void load_client_cert(void)
     if (g_client_cert) { BYTE h[32]; if (sha256(g_client_cert->pbCertEncoded, g_client_cert->cbCertEncoded, h)) fp_text(h, g_client_fp); }
 }
 
-/* where to print, for a program that is not a console program: a pipe or a file it was given, else the console it was started from, else a message box */
+/* a console to print on, for a program that is not a console program: the one it was started from, else a message box */
 static void say(const char *text)
 {
-    HANDLE given = GetStdHandle(STD_OUTPUT_HANDLE); DWORD wrote, kind = given && given != INVALID_HANDLE_VALUE ? GetFileType(given) : FILE_TYPE_UNKNOWN;
-    if ((kind == FILE_TYPE_PIPE || kind == FILE_TYPE_DISK) && WriteFile(given, text, (DWORD)strlen(text), &wrote, NULL)) return;
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
         HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE); DWORD w;
         if (o && o != INVALID_HANDLE_VALUE && WriteFile(o, text, (DWORD)strlen(text), &w, NULL)) return;
@@ -461,7 +455,6 @@ static void http_close(void)
     if (g_conn) WinHttpCloseHandle(g_conn);
     if (g_sess) WinHttpCloseHandle(g_sess);
     g_conn = g_sess = NULL; g_answered = 0;
-    wl_close();
 }
 
 /* what a failed WinHTTP call means, in words: a slow or lost server must not be reported as a refused key (candled logs every real refusal) */
@@ -478,19 +471,11 @@ static void net_error(DWORD e)
     }
 }
 
-/* the directory of wincan.ini, where the light link's key is */
-static void settings_dir(char *out, size_t cap)
-{
-    snprintf(out, cap, "%s", A.ini);
-    char *sl = strrchr(out, '\\'); if (sl) *sl = 0;
-}
-
 static char *http_get(const char *path)
 {
     wchar_t wpath[256];
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 256);
     if (InterlockedExchange(&g_reset, 0)) { http_close(); A.ip[0] = 0; resolve(); }      /* after a suspend: a new connection, the name looked up anew (the network may have changed) */
-    if (A.light) { char dir[MAX_PATH]; settings_dir(dir, sizeof dir); return wl_get(dir, A.ip[0] ? A.ip : A.host, A.port, path, A.err, sizeof A.err); }
     if (!g_conn) {                                  /* only at the start, or after a failure */
         wchar_t whost[160];
         MultiByteToWideChar(CP_UTF8, 0, A.ip[0] ? A.ip : A.host, -1, whost, 160);
@@ -1880,7 +1865,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     A.field_last = GetPrivateProfileIntA("wincan", "editfield", 0, A.ini); A.ind[0] = GetPrivateProfileIntA("wincan", "bollinger", 1, A.ini); A.ind[1] = GetPrivateProfileIntA("wincan", "ma9", 1, A.ini); A.ind[2] = GetPrivateProfileIntA("wincan", "ma200", 1, A.ini); A.ind[3] = GetPrivateProfileIntA("wincan", "volcandles", 0, A.ini); A.hover = -1;
     A.scale = GetPrivateProfileIntA("wincan", "scale", 100, A.ini); if (A.scale < 75 || A.scale > 400) A.scale = 100;
     A.fscale = GetPrivateProfileIntA("wincan", "fullscale", 200, A.ini); if (A.fscale < 75 || A.fscale > 400) A.fscale = 200;
-    char light_file[MAX_PATH] = "", light_name[80] = "";
     int server_given = 0, want_fp = 0, want_key = 0, argc; wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; i++) {
         char a[256]; WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, a, sizeof a, NULL, NULL);
@@ -1912,9 +1896,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
             say("Usage: wincan [OPTION]...\nA small candle chart window, fed by a candle supply such as candled.\n\n"
                 "  --server [https://]HOST:PORT  the candle supply (kept in wincan.ini); https:// means an encrypted connection,\n"
                 "                                with this computer's key, to a server that has authorized it (candled(8))\n"
-                "  --server light://HOST:PORT    the light link, through a box that has only sshd (candled(8))\n"
-                "  --light-import FILE           take the light link key that candled --light-new-key printed; FILE is deleted\n"
-                "  --light-new-key NAME          make a light link key and print the line for candled --light-add-key\n"
                 "  --pair NAME, --tf FRAME       start with this coin and timeframe (1m 3m 5m 15m 30m 1h 4h 1d 1w)\n"
                 "  --scale PERCENT               the size of the window, 75 to 400\n"
                 "  --fingerprint                 print the SHA-256 fingerprint of this computer's key, for candled --authorize\n"
@@ -1924,31 +1905,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
                 "Keys, clicks and the settings file: wincan(1) and wincan(5).\n"
                 "Report bugs at https://github.com/moebiusV/wincan/issues\n");
             return 0; }
-        else if (!strcmp(a, "--light-import") && i + 1 < argc) { WideCharToMultiByte(CP_ACP, 0, argv[i + 1], -1, light_file, sizeof light_file, NULL, NULL); i++; }
-        else if (!strcmp(a, "--light-new-key") && i + 1 < argc) { snprintf(light_name, sizeof light_name, "%s", nx); i++; }
         else if (!strcmp(a, "--fingerprint")) want_fp = 1;
         else if (!strcmp(a, "--gen-key")) want_key = 1;
-    }
-    if (light_file[0] || light_name[0]) {                        /* the light link's key: print what happened and leave */
-        char dir[MAX_PATH], msg[600], server[256], line[256];
-        settings_dir(dir, sizeof dir);
-        if (!getenv("WINCAN_DIR") && FindWindowA("wincan", NULL)) { say("wincan: close the running wincan first\n"); return 1; }
-        if (light_name[0]) {
-            if (wl_new_key(dir, light_name, line, sizeof line, msg, sizeof msg) != 0) { strcat(msg, "\n"); say(msg); return 1; }
-            say(line);
-            light_wipe(line, sizeof line);
-            return 0;
-        }
-        if (wl_import(dir, light_file, server, sizeof server, msg, sizeof msg - 100) != 0) { strcat(msg, "\n"); say(msg); return 1; }
-        if (server[0]) { WritePrivateProfileStringA("wincan", "server", server, A.ini); WritePrivateProfileStringA("wincan", "serverip", NULL, A.ini); strcat(msg, "\nthe server is set\n"); }
-        else strcat(msg, "\nname the server with:  wincan --server light://HOST:8768\n");
-        say(msg);
-        return 0;
     }
     { char sv[200]; snprintf(sv, sizeof sv, "%s:%d", A.host, A.port); if (strcmp(A.pin_for, sv)) A.pin[0] = 0; }      /* a pin is for the server it was made for */
     if (A.first_run && !server_given && !A.shot && !A.test_close && !want_fp && !want_key) {      /* the first start: ask where the candles come from */
         char sv[200];
-        if (ask_text("wincan: where do the candles come from?", "The address of the candle server, as the person who runs it gave it to you:\n\n    https://HOST:8766   or   light://HOST:8768", "https://", sv, sizeof sv)) {
+        if (ask_text("wincan: where do the candles come from?", "The address of the candle server, as the person who runs it gave it to you:\n\n    https://HOST:8766", "https://", sv, sizeof sv)) {
             parse_server(sv); server_given = 1; A.ip[0] = 0;
         }
     }
