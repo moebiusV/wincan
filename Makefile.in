@@ -94,11 +94,12 @@ PRE_UNINSTALL = :
 POST_UNINSTALL = :
 sbin_PROGRAMS = candled$(EXEEXT)
 check_PROGRAMS = test_agg$(EXEEXT) test_heat$(EXEEXT) test_go$(EXEEXT) \
-	test_trail$(EXEEXT) test_conf$(EXEEXT) test_frames$(EXEEXT)
+	test_trail$(EXEEXT) test_conf$(EXEEXT) test_frames$(EXEEXT) \
+	test_light$(EXEEXT)
 TESTS = test_agg$(EXEEXT) test_heat$(EXEEXT) test_go$(EXEEXT) \
 	test_trail$(EXEEXT) test_conf$(EXEEXT) test_frames$(EXEEXT) \
-	tests/test_tls.sh tests/test_relay.sh tests/test_formats.sh \
-	tests/no-private.sh
+	test_light$(EXEEXT) tests/test_tls.sh tests/test_relay.sh \
+	tests/test_formats.sh tests/no-private.sh
 subdir = .
 ACLOCAL_M4 = $(top_srcdir)/aclocal.m4
 am__aclocal_m4_deps = $(top_srcdir)/configure.ac
@@ -154,6 +155,9 @@ test_go_LDADD = $(LDADD)
 am_test_heat_OBJECTS = tests/test_heat.$(OBJEXT) src/heat.$(OBJEXT)
 test_heat_OBJECTS = $(am_test_heat_OBJECTS)
 test_heat_LDADD = $(LDADD)
+am_test_light_OBJECTS = tests/test_light.$(OBJEXT)
+test_light_OBJECTS = $(am_test_light_OBJECTS)
+test_light_LDADD = $(LDADD)
 am_test_trail_OBJECTS = tests/test_trail.$(OBJEXT)
 test_trail_OBJECTS = $(am_test_trail_OBJECTS)
 test_trail_DEPENDENCIES =
@@ -179,7 +183,8 @@ am__depfiles_remade = src/$(DEPDIR)/agg.Po src/$(DEPDIR)/candled.Po \
 	src/$(DEPDIR)/relay.Po src/$(DEPDIR)/tls.Po \
 	tests/$(DEPDIR)/test_agg.Po tests/$(DEPDIR)/test_conf.Po \
 	tests/$(DEPDIR)/test_frames.Po tests/$(DEPDIR)/test_go.Po \
-	tests/$(DEPDIR)/test_heat.Po tests/$(DEPDIR)/test_trail.Po
+	tests/$(DEPDIR)/test_heat.Po tests/$(DEPDIR)/test_light.Po \
+	tests/$(DEPDIR)/test_trail.Po
 am__mv = mv -f
 AM_V_lt = $(am__v_lt_@AM_V@)
 am__v_lt_ = $(am__v_lt_@AM_DEFAULT_V@)
@@ -200,11 +205,11 @@ am__v_CCLD_1 =
 SOURCES = $(libcandledconf_a_SOURCES) $(candled_SOURCES) \
 	$(test_agg_SOURCES) $(test_conf_SOURCES) \
 	$(test_frames_SOURCES) $(test_go_SOURCES) $(test_heat_SOURCES) \
-	$(test_trail_SOURCES)
+	$(test_light_SOURCES) $(test_trail_SOURCES)
 DIST_SOURCES = $(libcandledconf_a_SOURCES) $(candled_SOURCES) \
 	$(test_agg_SOURCES) $(test_conf_SOURCES) \
 	$(test_frames_SOURCES) $(test_go_SOURCES) $(test_heat_SOURCES) \
-	$(test_trail_SOURCES)
+	$(test_light_SOURCES) $(test_trail_SOURCES)
 am__can_run_installinfo = \
   case $$AM_UPDATE_INFO_DIR in \
     n|no|NO) false;; \
@@ -595,6 +600,7 @@ libcandledconf_a_CFLAGS = $(AM_CFLAGS) -Wno-missing-field-initializers
 # names the XDG ones (linux/install-candled.sh --user: make install candledconf=... candledconfdir=...)
 candledconf = $(sysconfdir)/candled.conf
 candledconfdir = $(sysconfdir)/candled
+test_light_SOURCES = tests/test_light.c src/light.h
 test_agg_SOURCES = tests/test_agg.c src/agg.c src/agg.h
 test_heat_SOURCES = tests/test_heat.c src/heat.c src/heat.h
 test_go_SOURCES = tests/test_go.c src/gomatch.h
@@ -796,6 +802,12 @@ tests/test_heat.$(OBJEXT): tests/$(am__dirstamp) \
 test_heat$(EXEEXT): $(test_heat_OBJECTS) $(test_heat_DEPENDENCIES) $(EXTRA_test_heat_DEPENDENCIES) 
 	@rm -f test_heat$(EXEEXT)
 	$(AM_V_CCLD)$(LINK) $(test_heat_OBJECTS) $(test_heat_LDADD) $(LIBS)
+tests/test_light.$(OBJEXT): tests/$(am__dirstamp) \
+	tests/$(DEPDIR)/$(am__dirstamp)
+
+test_light$(EXEEXT): $(test_light_OBJECTS) $(test_light_DEPENDENCIES) $(EXTRA_test_light_DEPENDENCIES) 
+	@rm -f test_light$(EXEEXT)
+	$(AM_V_CCLD)$(LINK) $(test_light_OBJECTS) $(test_light_LDADD) $(LIBS)
 tests/test_trail.$(OBJEXT): tests/$(am__dirstamp) \
 	tests/$(DEPDIR)/$(am__dirstamp)
 
@@ -823,6 +835,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@tests/$(DEPDIR)/test_frames.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@tests/$(DEPDIR)/test_go.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@tests/$(DEPDIR)/test_heat.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@tests/$(DEPDIR)/test_light.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@tests/$(DEPDIR)/test_trail.Po@am__quote@ # am--include-marker
 
 $(am__depfiles_remade):
@@ -1440,6 +1453,13 @@ test_frames.log: test_frames$(EXEEXT)
 	--log-file $$b.log --trs-file $$b.trs \
 	$(am__common_driver_flags) $(AM_LOG_DRIVER_FLAGS) $(LOG_DRIVER_FLAGS) -- $(LOG_COMPILE) \
 	"$$tst" $(AM_TESTS_FD_REDIRECT)
+test_light.log: test_light$(EXEEXT)
+	@p='test_light$(EXEEXT)'; \
+	b='test_light'; \
+	$(am__check_pre) $(LOG_DRIVER) --test-name "$$f" \
+	--log-file $$b.log --trs-file $$b.trs \
+	$(am__common_driver_flags) $(AM_LOG_DRIVER_FLAGS) $(LOG_DRIVER_FLAGS) -- $(LOG_COMPILE) \
+	"$$tst" $(AM_TESTS_FD_REDIRECT)
 tests/test_tls.sh.log: tests/test_tls.sh
 	@p='tests/test_tls.sh'; \
 	b='tests/test_tls.sh'; \
@@ -1730,6 +1750,7 @@ distclean: distclean-am
 	-rm -f tests/$(DEPDIR)/test_frames.Po
 	-rm -f tests/$(DEPDIR)/test_go.Po
 	-rm -f tests/$(DEPDIR)/test_heat.Po
+	-rm -f tests/$(DEPDIR)/test_light.Po
 	-rm -f tests/$(DEPDIR)/test_trail.Po
 	-rm -f Makefile
 distclean-am: clean-am distclean-compile distclean-generic \
@@ -1794,6 +1815,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f tests/$(DEPDIR)/test_frames.Po
 	-rm -f tests/$(DEPDIR)/test_go.Po
 	-rm -f tests/$(DEPDIR)/test_heat.Po
+	-rm -f tests/$(DEPDIR)/test_light.Po
 	-rm -f tests/$(DEPDIR)/test_trail.Po
 	-rm -f Makefile
 maintainer-clean-am: distclean-am maintainer-clean-generic

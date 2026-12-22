@@ -31,4 +31,5 @@ test_frames
 test_go
 test_trail
 test_heat
+test_light
 wincan.exe

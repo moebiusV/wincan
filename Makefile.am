@@ -24,7 +24,8 @@ candledconf = $(sysconfdir)/candled.conf
 candledconfdir = $(sysconfdir)/candled
 
 # ---------------------------------------------------------------- tests
-check_PROGRAMS = test_agg test_heat test_go test_trail test_conf test_frames
+check_PROGRAMS = test_agg test_heat test_go test_trail test_conf test_frames test_light
+test_light_SOURCES = tests/test_light.c src/light.h
 test_agg_SOURCES = tests/test_agg.c src/agg.c src/agg.h
 test_heat_SOURCES = tests/test_heat.c src/heat.c src/heat.h
 test_go_SOURCES = tests/test_go.c src/gomatch.h
@@ -34,7 +35,7 @@ test_conf_SOURCES = tests/test_conf.c
 test_conf_LDADD = libcandledconf.a
 test_frames_SOURCES = tests/test_frames.c src/relay.c src/relay.h src/tls.c src/tls.h
 
-TESTS = test_agg test_heat test_go test_trail test_conf test_frames tests/test_tls.sh tests/test_relay.sh tests/test_formats.sh tests/no-private.sh
+TESTS = test_agg test_heat test_go test_trail test_conf test_frames test_light tests/test_tls.sh tests/test_relay.sh tests/test_formats.sh tests/no-private.sh
 AM_TESTS_ENVIRONMENT = srcdir='$(srcdir)'; export srcdir; CANDLED='$(abs_builddir)/candled'; export CANDLED;
 dist_check_SCRIPTS = tests/test_tls.sh tests/test_relay.sh tests/test_formats.sh tests/no-private.sh
 
