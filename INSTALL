@@ -216,7 +216,7 @@ loopback and let socat on the box carry the public port to it.  In tunnel.env on
     @reboot socat TCP-LISTEN:8766,fork,reuseaddr TCP:127.0.0.1:8767        # the crontab line
 
 4.7  A box without sshd forwarding at all can instead run rushlight (https://github.com/moebiusV/rushlight), a
-tunnel of its own that needs only a C compiler.  Its cryptography has not been audited.
+tunnel of its own that needs only a C compiler.
 
 
 5. The relay: through a second candled on a public server
