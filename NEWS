@@ -1,3 +1,6 @@
+wincan 1.3.1 (2026-12-21)
+  c opens a panel in the window to change the candle server and its port, edited as a trade is.
+
 wincan 1.3.0 (2026-12-21)
   The light link: candles away from home through a box that has only sshd, an old one included.  candled (light-listen) serves an encrypted
   protocol of its own on a loopback port, ssh -R carries it to the box, and wincan (light://HOST:8768) connects there; the box sees only

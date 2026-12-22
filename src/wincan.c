@@ -27,7 +27,7 @@
 #include <time.h>
 
 #ifndef PACKAGE_VERSION
-#define PACKAGE_VERSION "1.3.0"
+#define PACKAGE_VERSION "1.3.1"
 #endif
 
 #define WM_DATA     (WM_APP + 1)
@@ -92,12 +92,14 @@ static struct {
     char   edit[4][32];
     int    cur[4];                         /* the caret of each box: left and right move it, a key goes in at it (a minus in front of a number, say) */
     int    go_on, go_cur, go_sel; char go_buf[24];     /* the 'g' box: a ticker typed with auto-complete; the caret in it; the suggestion chosen */
+    int    conf, cffield, cffresh[2], cfcur[2]; char cf[2][128];      /* the 'c' panel: the candle server and its port, edited as a trade is */
+    char   newserver[160];                /* (under cs) what the panel entered; the worker, which owns the connection, changes to it */
     int    shot_go;
     HWND   prev;                         /* the window that had the keyboard before the mouse came */
     char   ini[MAX_PATH], logpath[MAX_PATH];
     volatile int close_req;              /* x was pressed: the worker closes the trade at the mark */
     struct { int valid; DWORD when; double pct, usd, mfe, mae; char pair[24]; } last;     /* the trade closed last, shown for a while */
-    const char *shot; int shot_done; double shot_entry, shot_size, shot_lev, shot_real; int shot_active, shot_editor, test_close;
+    const char *shot; int shot_done; double shot_entry, shot_size, shot_lev, shot_real; int shot_active, shot_editor, shot_config, test_close; const char *test_config;
     struct { int ok; DWORD when; double L[20], S[20], pl[20], ps[20], cog, cogn, oi, ls, book_age; char pair[24]; } heat;     /* the modelled liquidation ladder of the pair, from /heat */
     UINT   taskbar_created;
     HICON  icon;
@@ -192,6 +194,9 @@ static void parse_server(const char *s)
     else { snprintf(A.host, sizeof A.host, "%s", s); A.port = 0; }
     if (A.port <= 0) A.port = A.light ? 8768 : 8766;
 }
+
+/* the scheme of the server in use: the panel shows it as fixed text, only the name and the port are typed */
+static const char *scheme_now(void) { return A.light ? "light://" : A.tls ? "https://" : "http://"; }
 
 /* ---------------------------------------------------------------- the key and the pin */
 
@@ -676,6 +681,24 @@ static void do_close(void)
     LeaveCriticalSection(&A.cs);
 }
 
+/* what the worker does with a server entered in the panel: the old connection and everything it delivered are dropped */
+static void change_server(void)
+{
+    char sv[200];
+    EnterCriticalSection(&A.cs);
+    if (!A.newserver[0]) { LeaveCriticalSection(&A.cs); return; }
+    http_close();
+    parse_server(A.newserver); A.newserver[0] = 0; A.ip[0] = 0; A.err[0] = 0;
+    snprintf(sv, sizeof sv, "%s:%d", A.host, A.port);
+    GetPrivateProfileStringA("wincan", "server_pin_for", "", A.pin_for, sizeof A.pin_for, A.ini);       /* a pin is for the server it was made for */
+    GetPrivateProfileStringA("wincan", "server_pin", "", A.pin, sizeof A.pin, A.ini);
+    if (strcmp(A.pin_for, sv)) A.pin[0] = 0;
+    A.ncache = 0; A.have = 0; A.n = 0; A.failed = 0; A.heat.ok = 0;
+    LeaveCriticalSection(&A.cs);
+    if (A.tls && !g_client_cert) load_client_cert();
+    PostMessage(A.hwnd, WM_APP + 4, 0, 0);                     /* keep it in the settings */
+}
+
 static DWORD WINAPI worker(LPVOID arg)
 {
     (void)arg;
@@ -683,6 +706,7 @@ static DWORD WINAPI worker(LPVOID arg)
     WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa);
     static double t[MAX_BARS], o[MAX_BARS], h[MAX_BARS], l[MAX_BARS], c[MAX_BARS], v[MAX_BARS];
     while (!A.quit) {
+        if (A.newserver[0]) { change_server(); last_pairs = 0; }
         if (!A.ip[0]) resolve();          /* the address is looked up only when none is known (it is kept in the settings) and after a failure */
         DWORD now = GetTickCount();
         if (A.close_req) { A.close_req = 0; do_close(); PostMessage(A.hwnd, WM_DATA, 0, 0); }
@@ -1103,7 +1127,7 @@ static void paint(HDC dc, int W, int H)
         /* the line of the price now, in the colour of the candle that is forming */
         double mx = c[n - 1]; int ypl = Y(mx);
         { HPEN pen = CreatePen(PS_SOLID, 1, c[n - 1] >= o[n - 1] ? COL_UP : COL_DOWN); HGDIOBJ old = SelectObject(dc, pen); MoveToEx(dc, U(4), ypl, NULL); LineTo(dc, W - U(4), ypl); SelectObject(dc, old); DeleteObject(pen); }
-        if (A.m_in && !A.dragging && !A.editing && !A.go_on && A.my >= top && A.my <= bot) {          /* a line follows the mouse up and down, and the price under it is shown at the top, in the middle */
+        if (A.m_in && !A.dragging && !A.editing && !A.go_on && !A.conf && A.my >= top && A.my <= bot) {          /* a line follows the mouse up and down, and the price under it is shown at the top, in the middle */
             double pm = A.vlock && sel >= 0 ? A.vlock_val : hi - (A.my - top) * range / ch;      /* locked onto a line: its exact value */
             HPEN pen = CreatePen(PS_DASH, 1, RGB(190, 198, 210)); HGDIOBJ old = SelectObject(dc, pen);
             SetBkMode(dc, TRANSPARENT); MoveToEx(dc, 0, A.my, NULL); LineTo(dc, W, A.my); SelectObject(dc, old); DeleteObject(pen);
@@ -1182,6 +1206,28 @@ static void paint(HDC dc, int W, int H)
             }
         }
         text(dc, fs, COL_DIM, U(8), y0 + U(4) + 5 * U(19) + U(2), "Tab: next  s: long/short  Enter: done  Esc: cancel", 0);
+    } else if (A.conf) {                                         /* the 'c' panel: the server and its port */
+        static const char *LAB[2] = { "Server", "Port" };
+        int y0 = H - U(79);
+        rect(dc, 0, y0, W, H, RGB(20, 25, 33));
+        { HPEN pn = CreatePen(PS_SOLID, 1, RGB(70, 80, 95)); HGDIOBJ op = SelectObject(dc, pn); MoveToEx(dc, 0, y0, NULL); LineTo(dc, W, y0); SelectObject(dc, op); DeleteObject(pn); }
+        for (int k = 0; k < 2; k++) {
+            int ry = y0 + U(4) + k * U(19), bx0 = U(60) + (k ? 0 : text_w(dc, fn, scheme_now()) + U(3)), bx1 = W - U(10), len = (int)strlen(A.cf[k]), cc = A.cfcur[k] < len ? A.cfcur[k] : len;
+            text(dc, fn, k == A.cffield ? COL_ENTRY : COL_DIM, U(8), ry + U(1), LAB[k], 0);
+            if (!k) text(dc, fn, COL_TXT, U(60), ry + U(1), scheme_now(), 0);
+            rect(dc, bx0, ry, bx1, ry + U(17), k == A.cffield ? RGB(40, 48, 60) : RGB(28, 34, 43));
+            if (k == A.cffield) { HPEN pn = CreatePen(PS_SOLID, 1, COL_ENTRY); HGDIOBJ op = SelectObject(dc, pn), ob = SelectObject(dc, GetStockObject(NULL_BRUSH)); Rectangle(dc, bx0, ry, bx1, ry + U(17)); SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pn); }
+            SIZE sz = { 0, 0 }; HGDIOBJ of = SelectObject(dc, fn);
+            if (cc > 0) GetTextExtentPoint32A(dc, A.cf[k], cc, &sz);
+            SelectObject(dc, of);
+            int room = bx1 - bx0 - U(9), off = k == A.cffield && sz.cx > room ? sz.cx - room : 0;      /* a long name slides so that the caret is in sight */
+            int saved = SaveDC(dc);
+            IntersectClipRect(dc, bx0 + 1, ry, bx1 - 1, ry + U(17));
+            text(dc, fn, COL_TXT, bx0 + U(4) - off, ry + U(1), A.cf[k], 0);
+            if (k == A.cffield) rect(dc, bx0 + U(4) - off + sz.cx, ry + U(2), bx0 + U(4) - off + sz.cx + 1, ry + U(15), COL_ENTRY);
+            RestoreDC(dc, saved);
+        }
+        text(dc, fs, COL_DIM, U(8), y0 + U(4) + 2 * U(19) + U(2), "Tab: next  Enter: done  Esc: cancel", 0);
     } else if (A.go_on) {                                        /* the 'g' box: a ticker with auto-complete; Tab completes, Up and Down choose, Enter goes */
         int y0 = H - U(98), m[5], nm = go_matches(m);
         rect(dc, 0, y0, W, H, RGB(20, 25, 33));
@@ -1334,7 +1380,7 @@ static void take_keyboard(void)
 
 static void lose_keyboard(int decline)                  /* the keyboard has gone to another window: nothing here may go on believing it has it */
 {
-    A.active = 0; A.editing = 0; A.go_on = 0; A.declined = decline;          /* decline: do not take it back until the mouse has left (it was taken away) */
+    A.active = 0; A.editing = 0; A.go_on = 0; A.conf = 0; A.declined = decline;          /* decline: do not take it back until the mouse has left (it was taken away) */
     set_passive(1); set_full(0);
     InvalidateRect(A.hwnd, NULL, FALSE);
 }
@@ -1342,7 +1388,7 @@ static void lose_keyboard(int decline)                  /* the keyboard has gone
 static void give_up_keyboard(void)
 {
     if (!A.active) return;
-    A.active = 0; A.editing = 0; A.go_on = 0;
+    A.active = 0; A.editing = 0; A.go_on = 0; A.conf = 0;
     set_passive(1);
     if (A.prev && IsWindow(A.prev) && IsWindowVisible(A.prev) && !IsIconic(A.prev)) SetForegroundWindow(A.prev);
     A.prev = NULL;
@@ -1417,6 +1463,41 @@ static void change_tf(int dir)
     LeaveCriticalSection(&A.cs);
     save_all();
     wake(); InvalidateRect(A.hwnd, NULL, FALSE);
+}
+
+/* the 'c' panel: the candle server's name or address, and its port */
+static void open_config(void)
+{
+    EnterCriticalSection(&A.cs);
+    snprintf(A.cf[0], sizeof A.cf[0], "%s", A.host);
+    snprintf(A.cf[1], sizeof A.cf[1], "%d", A.port);
+    LeaveCriticalSection(&A.cs);
+    for (int k = 0; k < 2; k++) { A.cffresh[k] = 1; A.cfcur[k] = (int)strlen(A.cf[k]); }
+    A.conf = 1; A.cffield = 0; A.go_on = 0;
+    InvalidateRect(A.hwnd, NULL, FALSE);
+}
+
+/* Enter, or the mouse leaving: 1 if what the boxes hold is a server (changed to, unless it is the one in use), 0 if it is not.  A box left
+ * empty keeps what it held */
+static int commit_config(void)
+{
+    char sv[sizeof A.newserver];
+    int changed = 0;
+    EnterCriticalSection(&A.cs);
+    const char *name = A.cf[0][0] ? A.cf[0] : A.host;
+    int port = A.cf[1][0] ? atoi(A.cf[1]) : A.port;
+    int ok = strlen(name) < sizeof A.host && port > 0 && port < 65536;
+    if (ok && (strcmp(name, A.host) || port != A.port)) {
+        snprintf(sv, sizeof sv, "%s%.*s:%d", scheme_now(), (int)sizeof A.host - 1, name, port);
+        memcpy(A.newserver, sv, sizeof A.newserver);
+        changed = 1;
+    }
+    LeaveCriticalSection(&A.cs);
+    if (!ok) return 0;
+    A.conf = 0;
+    if (changed) wake();
+    InvalidateRect(A.hwnd, NULL, FALSE);
+    return 1;
 }
 
 static void open_editor(void)
@@ -1570,6 +1651,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_ERASEBKGND: return 1;
     case WM_DATA:
         InvalidateRect(h, NULL, FALSE);
+        if (A.test_config && A.shot) {
+            open_config();
+            const char *sp = strchr(A.test_config, ' ');
+            snprintf(A.cf[0], sizeof A.cf[0], "%.*s", sp ? (int)(sp - A.test_config) : (int)strlen(A.test_config), A.test_config);
+            if (sp) snprintf(A.cf[1], sizeof A.cf[1], "%s", sp + 1);
+            A.test_config = NULL; commit_config(); return 0;
+        }
         if (A.test_close) {                                       /* a test: close the trade once there is a price, then leave */
             static int asked; EnterCriticalSection(&A.cs); int ready = A.have && A.price > 0; LeaveCriticalSection(&A.cs);
             if (A.last.valid) { quit_app(); return 0; }
@@ -1637,11 +1725,23 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (A.active && !A.dragging) {                                              /* the mouse out of the window: it gives the keyboard back at once, */
             if (A.editing) commit_edit();                                           /* and that, like Enter, means the position has been entered */
             A.go_on = 0;
+            if (A.conf) { commit_config(); A.conf = 0; }
             give_up_keyboard();
         }
         return 0;
     case WM_KILLFOCUS: if (A.active && !A.dragging) lose_keyboard(1); return 0;      /* another window took the keyboard: out of full screen */
     case WM_KEYDOWN:
+        if (A.conf) {
+            int k = A.cffield, len = (int)strlen(A.cf[k]); char *e = A.cf[k];
+            if (w == VK_ESCAPE) A.conf = 0;
+            else if (w == VK_DOWN || w == VK_UP) A.cffield = !k;
+            else if (w == VK_LEFT) { A.cffresh[k] = 0; if (A.cfcur[k] > 0) A.cfcur[k]--; }
+            else if (w == VK_RIGHT) { A.cffresh[k] = 0; if (A.cfcur[k] < len) A.cfcur[k]++; }
+            else if (w == VK_HOME) { A.cffresh[k] = 0; A.cfcur[k] = 0; }
+            else if (w == VK_END) { A.cffresh[k] = 0; A.cfcur[k] = len; }
+            else if (w == VK_DELETE) { A.cffresh[k] = 0; if (A.cfcur[k] < len) memmove(e + A.cfcur[k], e + A.cfcur[k] + 1, (size_t)(len - A.cfcur[k])); }
+            InvalidateRect(h, NULL, FALSE); return 0;
+        }
         if (A.go_on) {                                                              /* the 'g' box */
             int m[5], nm = go_matches(m), len = (int)strlen(A.go_buf);
             if (w == VK_ESCAPE) A.go_on = 0;
@@ -1676,6 +1776,18 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         return 0;
     case WM_CHAR:
+        if (A.conf) {
+            int k = A.cffield, len = (int)strlen(A.cf[k]), *cu = &A.cfcur[k]; char *e = A.cf[k];
+            if (w == '\r') commit_config();                         /* what is not a server leaves the panel open */
+            else if (w == '\t') A.cffield = !k;
+            else if (w == '\b') { A.cffresh[k] = 0; if (*cu > 0) { memmove(e + *cu - 1, e + *cu, (size_t)(len - *cu + 1)); (*cu)--; } }
+            else if ((w >= '0' && w <= '9') || (k == 0 && ((w >= 'a' && w <= 'z') || (w >= 'A' && w <= 'Z') || w == '.' || w == '-' || w == '_'))) {
+                if (A.cffresh[k]) { e[0] = 0; len = 0; *cu = 0; A.cffresh[k] = 0; }      /* the first key replaces what the box held */
+                if (len < (int)sizeof A.cf[0] - 1) { memmove(e + *cu + 1, e + *cu, (size_t)(len - *cu + 1)); e[(*cu)++] = (char)w; }
+            }
+            InvalidateRect(h, NULL, FALSE);
+            return 0;
+        }
         if (A.go_on) {                                                              /* the 'g' box: letters and digits go in at the caret; Tab completes; Enter goes */
             int m[5], nm = go_matches(m), len = (int)strlen(A.go_buf);
             if (w == '\r') { if (nm) goto_pair(A.pairs[m[A.go_sel < nm ? A.go_sel : 0]]); }
@@ -1703,6 +1815,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         switch (w) {
         case 'q': case 'Q': quit_app(); break;
         case 'x': case 'X': { Position *p = cur_pos(); if (p->entry > 0 && p->size != 0) { A.close_req = 1; wake(); } break; }       /* close the trade at the mark, and log it */
+        case 'c': case 'C': open_config(); break;                                  /* configure: the candle server and its port */
         case 'e': case 'E': open_editor(); break;
         case 's': case 'S': A.last_short = !A.last_short; save_all(); InvalidateRect(h, NULL, FALSE); break;       /* long or short: for the trailing stop, and the side a new position starts with */
         case 'g': case 'G': A.go_on = 1; A.go_buf[0] = 0; A.go_cur = 0; A.go_sel = 0; InvalidateRect(h, NULL, FALSE); break;       /* go straight to a ticker */
@@ -1786,6 +1899,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
         else if (!strcmp(a, "--test-close")) A.test_close = 1;
         else if (!strcmp(a, "--test-snap") && i + 1 < argc) { exit(test_snap(nx) ? 1 : 0); }
         else if (!strcmp(a, "--shot-editor")) A.shot_editor = 1;
+        else if (!strcmp(a, "--shot-config")) A.shot_config = 1;
+        else if (!strcmp(a, "--test-config") && i + 1 < argc) { static char tc[160]; snprintf(tc, sizeof tc, "%s", nx); A.test_config = tc; i++; }      /* "NAME PORT", entered in the panel once the first answer is in */
         else if (!strcmp(a, "--shot-hover") && i + 1 < argc) { A.hover = atoi(nx); i++; }
         else if (!strcmp(a, "--shot-off") && i + 1 < argc) { A.ind[atoi(nx) % 4] = 0; i++; }
         else if (!strcmp(a, "--shot-on") && i + 1 < argc) { A.ind[atoi(nx) % 4] = 1; i++; }
@@ -1866,6 +1981,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show)
     RECT wa; SystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
     A.active = A.shot_active;
     if (A.shot_go) A.go_on = 1;
+    if (A.shot_config) open_config();
     if (A.shot_editor) { A.editing = 1; A.field = 2; snprintf(A.edit[0], sizeof A.edit[0], "0.5"); snprintf(A.edit[1], sizeof A.edit[1], "61000"); snprintf(A.edit[2], sizeof A.edit[2], "10"); snprintf(A.edit[3], sizeof A.edit[3], "-12.5"); }
     int W = win_w(), H = win_h();
     /* the first time, the top left corner of the screen; a saved place is kept if a good part of the window can be seen on a screen (all the monitors count) */

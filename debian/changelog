@@ -1,3 +1,9 @@
+wincan (1.3.1-1) unstable; urgency=medium
+
+  * wincan: c opens a panel to change the candle server and its port.
+
+ -- David Walther <david@clearbrookdistillery.com>  Mon, 21 Dec 2026 21:30:00 -0700
+
 wincan (1.3.0-1) unstable; urgency=medium
 
   * The light link: candles away from home through a box that has only sshd.

@@ -134,6 +134,7 @@ Everything is TLS 1.2 or later, and **there is no fallback to plain HTTP**, in e
 |---|---|
 | ↑ ↓ | the timeframe |
 | ← → | the coin (`g` to go to one by name) |
+| `c` | configure: the candle server and its port |
 | `e` | the position editor (the mode, long or short, amount, entry, leverage, realized P&L); `x` closes the trade at the mark and logs it |
 | `f` | full screen; again, or Esc, puts it back |
 | `+` `-` | the size of the window (in full screen, of the text) |
