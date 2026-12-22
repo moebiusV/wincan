@@ -1,3 +1,12 @@
+wincan (1.3.0-1) unstable; urgency=medium
+
+  * The light link: candles away from home through a box that has only sshd.
+  * A relay: a public candled serves the candles of a home candled.
+  * A price that stood still is shown as stale; wincan says why a request
+    failed.
+
+ -- David Walther <david@clearbrookdistillery.com>  Mon, 21 Dec 2026 20:30:00 -0700
+
 wincan (1.2.0-1) unstable; urgency=medium
 
   * The chart shows the best trailing stop (0.1 to 6.0 per cent) over the
