@@ -12,6 +12,12 @@ candled \- serve candles from a collector's binary files, as JSON
 .BI \-\-authorize " FINGERPRINT\fR [\fB\-\-comment\fR \fITEXT\fR]" 
 |
 .BI \-\-tunnel\-authorize " FINGERPRINT\fR [\fB\-\-comment\fR \fITEXT\fR]" 
+.br
+.B candled \-\-light\-new\-key
+.I NAME
+|
+.B \-\-light\-add\-key
+.I FILE
 .SH DESCRIPTION
 .B candled
 reads the files
@@ -133,6 +139,25 @@ let in the home candled whose certificate has this fingerprint, as the source of
 .BI \-\-comment " TEXT"
 as a note, and exit.  A running relay picks it up at once.
 .TP
+.BI \-\-light\-listen " ADDRESS" ", " \-\-light\-port " N"
+serve the light link on this address and port (default port 8768; no address: no light link).  See THE LIGHT LINK.
+.TP
+.BI \-\-light\-keys " FILE"
+the file of the light link's keys,
+.BR candled\-light\-keys (5).
+.TP
+.BI \-\-light\-public " HOST:PORT"
+what clients connect to; written into the copy of a new key.
+.TP
+.BI \-\-light\-new\-key " NAME"
+make a key, add it to the key file, print the client's copy on standard output, and exit.  A running candled takes it at once.
+.TP
+.BI \-\-light\-add\-key " FILE"
+add to the key file the key of a file that a client made
+.RB ( "wincan \-\-light\-new\-key" );
+.B \-
+is standard input.  Then exit.
+.TP
 .BR \-\-help ", " \-\-version
 display help or version information and exit.
 .PP
@@ -214,6 +239,44 @@ and its own key as ever; the relay has the client's fingerprint on its list.  Th
 .PP
 The tunnel's keys are kept apart from the clients': a key on the tunnel list is the source of the candles, and cannot ask for them; a client's cannot be the source.  Both ends give up a connection that has been silent for 45 seconds (the home candled pings every 15), set TCP keepalive and a 30 second limit on unacknowledged data, and the home candled dials again by itself, one second after the loss and then at longer intervals up to a minute; a connection that has stood for a minute starts over.  A new tunnel from the same key replaces the old.  The frames are in
 .BR candle\-protocol (7).
+.SH THE LIGHT LINK
+For candles away from home when the public machine has nothing but
+.BR sshd (8),
+an old one included.  candled serves the light link on a loopback port;
+.B ssh \-R
+carries that port to the public box; clients connect to the box.  The box runs nothing else and holds no key: the protocol is between the client and
+this candled, encrypted and authenticated end to end, so sshd there handles only ciphertext.
+.PP
+.nf
+wincan \-\-\-> box:8768 (sshd)  <=== ssh \-R ===  candled, 127.0.0.1:8768
+.fi
+.PP
+Each client has a 32 byte key of its own, shared with this candled and named by a key id
+.RB ( candled\-light\-keys (5)).
+Each connection uses the key's time based value for the current half minute, together with a throwaway X25519 exchange, so a key stolen later does not
+open recorded connections; records are ChaCha20\-Poly1305.  The two clocks must agree within one half minute step.  The protocol is in
+.BR candle\-protocol (7).
+It is separate from the TLS port and its certificates, and changes nothing there.
+.PP
+In
+.BR candled.conf :
+.nf
+light\-listen 127.0.0.1
+light\-public "box.example.org:8768"
+.fi
+then
+.B candled \-\-light\-new\-key
+.I NAME
+for each client.  The tunnel is a service of its own (the example
+.I candled\-tunnel.service
+and
+.IR tunnel.env );
+the file INSTALL walks through the box's side, which needs
+.B GatewayPorts
+in its sshd_config.
+.PP
+Removing a key's line shuts that client out at its next request.  A connection gets 5 seconds to prove its key and is dropped after 45 seconds of
+silence; at most 32 connections are held, of which 8 may be unproven.
 .SH LOG
 candled logs (to the system log when it runs in the background, else to the standard error) the refusals above, and these:
 .TP
@@ -226,6 +289,16 @@ the home candled's tunnel is up, or why it is not (the relay's certificate is no
 .TQ
 .B relay: the candle server is gone (REASON)
 on a relay, the home candled's tunnel is up, or has ended (replaced, silent for 45 s, or lost).
+.TP
+.B light link: NAME connected
+a client proved the key NAME.
+.TP
+.B light link: refused a connection: a key that is not known, or a wrong secret
+.TQ
+.B light link: NAME: the two clocks are more than 30 seconds apart
+.TQ
+.B light link: NAME: the key has been removed
+why a client was not served.
 .TP
 .B slow answer: REQUEST took N s
 an answer that took over two seconds from the request being read to the last byte sent: a busy machine or a slow network, not a refused key.
@@ -270,6 +343,9 @@ its private key, mode 0600.
 .I /etc/candled/authorized\-clients
 fingerprints of the clients let in.
 .TP
+.I /etc/candled/light\-keys
+the light link's keys (secret).
+.TP
 .I /var/lib/candled/candles/
 the candle files.
 .PP
@@ -311,6 +387,7 @@ Without a ladder the notional is modelled in five tiers (1, 2, 5, 10 and 20 per 
 .SH SEE ALSO
 .BR candled.conf (5),
 .BR candled\-data (5),
+.BR candled\-light\-keys (5),
 .BR candle\-protocol (7),
 .BR wincan (1),
 .BR wincan (5)

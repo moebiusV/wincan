@@ -1,4 +1,9 @@
 Unreleased
+  The light link: candles away from home through a box that has only sshd, an old one included.  candled (light-listen) serves an encrypted
+  protocol of its own on a loopback port, ssh -R carries it to the box, and wincan (light://HOST:8768) connects there; the box sees only
+  ciphertext.  Each wincan has a key of its own (candled --light-new-key, wincan --light-import; or the other way round); a handshake uses the
+  key's time based value and a throwaway X25519 exchange, records are ChaCha20-Poly1305, all in src/light.h with no library.
+  install.ps1 -LightKey; contrib/candled-tunnel.service; INSTALL walks through every setup.  See candled(8), THE LIGHT LINK.
   A relay.  A candled with relay-server (a public server) serves the candles of a home candled that
   dials in to it, so they can be had away from home with nothing open at home: one outbound TLS
   connection from home (relay, relay-pin: the relay's certificate is pinned), the home candled's key

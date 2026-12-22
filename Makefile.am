@@ -91,15 +91,15 @@ installcheck-local:
 
 # ---------------------------------------------------------------- service files, examples, documents
 examplesdir = $(docdir)/examples
-dist_examples_DATA = contrib/candled.conf.sample contrib/candle-writer.py
+dist_examples_DATA = contrib/candled.conf.sample contrib/candle-writer.py contrib/candled-tunnel.service contrib/tunnel.env
 nodist_examples_DATA = contrib/candled.service contrib/candled.openrc
 
 if HAVE_SYSTEMD
 systemdsystemunit_DATA = contrib/candled.service
 endif
 
-dist_man_MANS = man/candled.8 man/candled.conf.5 man/candled-data.5 man/candle-protocol.7 man/wincan.1 man/wincan.5
-dist_doc_DATA = README NEWS AUTHORS THANKS
+dist_man_MANS = man/candled.8 man/candled.conf.5 man/candled-data.5 man/candled-light-keys.5 man/candle-protocol.7 man/wincan.1 man/wincan.5
+dist_doc_DATA = README INSTALL NEWS AUTHORS THANKS
 
 EXTRA_DIST = ChangeLog HACKING README.md $(wincan_files) tools/mkpages.sh \
              contrib/candled.service.in contrib/candled.openrc.in \

@@ -13,12 +13,17 @@
     Settings and the trade log (%APPDATA%\wincan) are never touched by an upgrade.
 
 .PARAMETER Server
-    The candle supply: https://HOST:PORT (encrypted, with this computer's key; the usual case) or HOST:PORT
-    (plain HTTP, for the loopback address).  Kept in wincan.ini.  Without it the existing setting stays.
+    The candle supply: https://HOST:PORT (encrypted, with this computer's key; the usual case), light://HOST:PORT
+    (the light link, through a box that has only sshd) or HOST:PORT (plain HTTP, for the loopback address).
+    Kept in wincan.ini.  Without it the existing setting stays.
 
 .PARAMETER ServerPin
     The fingerprint of the server's certificate, as `candled --fingerprint` prints it (SHA256:...).  Without it
     wincan trusts the certificate it sees at the first contact, and says so once.
+
+.PARAMETER LightKey
+    The file that `candled --light-new-key` printed.  wincan takes the key from it, seals it for this Windows user
+    and deletes the file; the file's server line, if it has one, becomes the setting.  -Server overrides it.
 
 .PARAMETER InstallDir
     Where to put wincan.exe.  Default: %LOCALAPPDATA%\Programs\wincan
@@ -45,6 +50,9 @@
     Say what would be done, and do nothing.
 
 .EXAMPLE
+    .\install.ps1 -LightKey .\laptop.key -Launch
+
+.EXAMPLE
     .\install.ps1 -Server https://localhost:8766 -ServerPin SHA256:0123...cdef -Launch
 
 .EXAMPLE
@@ -54,6 +62,7 @@
 param(
     [string]$Server,
     [string]$ServerPin,
+    [string]$LightKey,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\wincan'),
     [string]$SettingsDir = (Join-Path $env:APPDATA 'wincan'),
     [switch]$Desktop,
@@ -134,11 +143,22 @@ if ($Startup) { Step "starting wincan when you sign in" { Set-ItemProperty -Path
 # ---- the settings, and this computer's key
 $fingerprint = $null
 Step "making sure $settingsDir exists" { New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null }
+if ($LightKey) {
+    if (-not (Test-Path $LightKey)) { throw "-LightKey: there is no file $LightKey" }
+    $keyFile = (Resolve-Path $LightKey).Path
+    Step "taking the light link key from $keyFile" {
+        # wincan is a window program: piping its output makes PowerShell wait for it and see what it says
+        $env:WINCAN_DIR = $settingsDir
+        try { & $exeDst --light-import $keyFile | Out-Host } finally { Remove-Item Env:\WINCAN_DIR }
+        if ($LASTEXITCODE -ne 0) { throw "wincan could not take the key" }
+    }
+}
 if ($Server) {
-    $hostport = ($Server -replace '^https?://', '')
-    if ($hostport -notmatch ':\d+$') { $hostport += ':8766' }
+    $light = $Server -match '^light://'
+    $hostport = ($Server -replace '^(https?|light)://', '')
+    if ($hostport -notmatch ':\d+$') { $hostport += $(if ($light) { ':8768' } else { ':8766' }) }
     $secure = $Server -match '^https://'
-    $stored = $(if ($secure) { "https://$hostport" } else { $hostport })
+    $stored = $(if ($secure) { "https://$hostport" } elseif ($light) { "light://$hostport" } else { $hostport })
     Step "setting the server to $stored" { Set-Ini $ini 'server' $stored }
     if ($ServerPin) {
         $hex = ($ServerPin -replace '(?i)^sha256[:=]?', '' -replace '[:\s]', '').ToLower()

@@ -25,6 +25,8 @@ wincan is **two programs**:
 
 <p align="center"><img src="docs/img/architecture.svg" alt="a collector feeds candled on Linux or WSL2, which serves wincan.exe on the Windows desktop over TLS, to a client whose key is authorized by fingerprint" width="900"></p>
 
+**Away from home**, nothing has to be opened at home: `candled` reaches you through a public box that has only `sshd` (the *light link*: an `ssh -R` tunnel carrying its own end-to-end encryption, so the box sees only ciphertext), or through a second `candled` on a public server (the *relay*). [INSTALL](INSTALL) walks through every setup.
+
 wincan only needs *a candle supply*. `candled` is one; anything that speaks the small
 [candle protocol](man/candle-protocol.7) can be another.
 

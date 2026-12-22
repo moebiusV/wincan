@@ -1,65 +1,334 @@
 Installing wincan
 =================
 
-wincan is two programs: candled, the candle server, which runs on Linux (Debian, Ubuntu, Fedora and relatives,
-Alpine, WSL2), and wincan.exe, the candle window, which runs on the Windows desktop.  They talk over TLS; each
-client proves itself with a key of its own, which the server's administrator authorizes (candled(8), SECURITY).
-There is no plain-HTTP fallback in either program: plain HTTP is for this computer only.
+wincan is two programs.  candled, the candle server, runs on Linux (Debian, Ubuntu, Fedora and relatives, Alpine,
+WSL2), on the machine that has the candle files.  wincan.exe, the candle window, runs on a Windows desktop.
 
-The server, from the release tarball
-------------------------------------
-Needs a C compiler, make and the development files of sqlite3, libcurl and OpenSSL:
+Contents
+  1. Which setup is yours
+  2. candled, on the machine with the candles
+  3. wincan, on Windows
+  4. Away from home, through a box that has only sshd (the light link)
+  5. Away from home, through a second candled on a public server (the relay)
+  6. When it does not work
+  7. Building, packaging and removing
+
+
+1. Which setup is yours
+-----------------------
+
+  A. Same computer or same network.   wincan connects straight to candled (TLS, keys on both sides).
+     Read sections 2 and 3.
+
+  B. Away from home; your public box is old, or has only sshd.   candled carries the light link, ssh takes it to
+     the box, wincan connects to the box.  The box runs nothing of ours and sees only ciphertext.
+     Read sections 2, 4 and then 3.
+
+         wincan ---> box:8768 (sshd)  <=== ssh -R ===  home: candled, 127.0.0.1:8768
+
+  C. Away from home; your public server is modern enough to build candled.   A second candled runs there as a
+     relay, and the home candled dials it.  Read sections 2, 5 and then 3.
+
+         wincan ---> server: candled relay  <=== TLS ===  home: candled
+
+In B and C nothing has to be opened at home.
+
+The names used below: "home" is the machine with the candles, "box.example.org" or "relay.example.org" the public
+machine, "laptop" the Windows computer.  Use your own.
+
+
+2. candled, on the machine with the candles
+-------------------------------------------
+
+2.1  The quick way, from the release tarball or a checkout:
+
+    sudo sh linux/install-candled.sh
+
+That installs the build dependencies, builds, installs under /usr/local, makes a "candled" user, the server's key
+and certificate, and a service (systemd, or OpenRC on Alpine), and prints the server's fingerprint.  Keep that
+line: a wincan that connects over TLS pins it.
+
+    sh linux/install-candled.sh --user      # for you only, no root and no service: ~/.local/sbin, ~/.config/candled,
+                                            # ~/.local/share/candled (the XDG directories)
+
+On WSL2 without systemd the script says how to start candled (turn systemd on in /etc/wsl.conf, or start it by
+hand or from the [boot] section).  linux/install-candled.sh --help lists the options.
+
+2.2  By hand.  It needs a C compiler, make and the development files of sqlite3, libcurl and OpenSSL:
 
     Debian, Ubuntu:   sudo apt install build-essential libsqlite3-dev libcurl4-openssl-dev libssl-dev
     Fedora, RHEL:     sudo dnf install gcc make sqlite-devel libcurl-devel openssl-devel
     Alpine:           sudo apk add build-base sqlite-dev curl-dev openssl-dev
 
-Then the usual:
+    ./configure --sysconfdir=/etc --localstatedir=/var
+    make && make check && sudo make install
+    sudo candled --gen-cert                      # prints the server's fingerprint
 
-    ./configure && make && make check && sudo make install
+2.3  Tell it where the candles are.  The configuration is /etc/candled.conf (a commented sample is installed
+there; candled.conf(5) has every directive):
 
-The installer script does all of that and the rest (the service user, the server's key, the service):
+    candles "/var/lib/candled/candles"           # the collector's NAME.bin files
 
-    sudo sh linux/install-candled.sh            # system-wide: /usr/local, a candled user, a service
-    sh linux/install-candled.sh --user          # for you only, no root: ~/.local/sbin, ~/.config/candled,
-                                                # ~/.local/share/candled (the XDG directories)
-    sudo sh linux/install-candled.sh --uninstall [--purge]
+Check it, start it and look at the log:
 
-It starts the service with systemd, or OpenRC on Alpine; on WSL2 without systemd it says how to start candled
-(turn systemd on in /etc/wsl.conf, or start it by hand or from the [boot] section).  See
-linux/install-candled.sh --help.
+    sudo candled --check-config
+    sudo systemctl enable --now candled
+    journalctl -u candled -n 20
+
+By default candled listens on 127.0.0.1:8766, which serves a wincan on the same computer (including Windows with
+candled in WSL2).  To serve other computers on your network (setup A), add  listen *  and allow TCP 8766 through
+the firewall of home.  Only authorized keys get an answer.
+
+2.4  Letting a wincan in (setups A and C).  wincan shows the fingerprint of its key (section 3); give it to:
+
+    sudo candled --authorize SHA256:...  --comment "laptop"
+
+(Setup B uses a different key; section 4.)
+
+
+3. wincan, on Windows
+---------------------
+
+No administrator rights are needed.  Unpack the Windows zip of the release (wincan.exe, install.ps1,
+uninstall.ps1, install.cmd) into a folder, and open PowerShell there.
+
+3.1  Setup A or C, TLS:
+
+    powershell -ExecutionPolicy Bypass -File install.ps1 -Server https://HOST:8766 -ServerPin SHA256:... -Launch
+
+HOST is home (A) or relay.example.org (C); -ServerPin is the fingerprint that candled on HOST printed
+(candled --fingerprint).  The installer makes this computer's key and prints its fingerprint; authorize it on
+HOST with  candled --authorize SHA256:...  and wincan connects.  (In setup C that is on the relay.)
+
+3.2  Setup B, the light link.  You have the key file from section 4.5:
+
+    powershell -ExecutionPolicy Bypass -File install.ps1 -LightKey laptop.key -Launch
+
+The installer gives the file to wincan, which seals the key for your Windows user, DELETES the file and, from the
+file's server line, sets the address of the box.
+
+3.3  Without the installer: run wincan.exe.  The first time it asks where the candles come from and, for https://,
+offers to make this computer's key and puts the authorize command on the clipboard.  For the light link, close
+wincan and run, in PowerShell, from the folder of wincan.exe:
+
+    .\wincan.exe --light-import laptop.key | Out-Host
+
+(and, if the key file had no server line:  .\wincan.exe --server light://box.example.org:8768).
+
+The installer also adds the Start Menu entry and Win+R "wincan".  -DryRun says what it would do; -Desktop and
+-Startup add more; uninstall.ps1 removes it (-Purge: the settings and keys too).
+
+3.4  WSL2.  wincan.exe is also built by make on a system with MinGW-w64 and installed in
+$(datadir)/wincan/windows beside the installer, so on WSL2 the installer can be run from Linux:
+
+    powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w /usr/local/share/wincan/windows/install.ps1)" \
+        -Server https://localhost:8766
+
+
+4. The light link: through a box that has only sshd
+---------------------------------------------------
+
+What you need: section 2 done on home; a box with a public address that runs sshd and where you can log in; an
+ssh client on home.  Do the steps in order.
+
+4.1  On home: turn the light link on.  Add to /etc/candled.conf:
+
+    light-listen 127.0.0.1                        # only the tunnel reaches it
+    light-port 8768
+    light-public "box.example.org:8768"           # written into the key files, so wincan needs nothing typed
+
+    sudo candled --check-config && sudo systemctl restart candled
+    journalctl -u candled -n 5                    # "the light link is on 127.0.0.1:8768, ..."
+
+4.2  On home: an ssh key for the tunnel, used by nothing else, and the box's host key:
+
+    sudo ssh-keygen -t ed25519 -N '' -C candled-tunnel -f /etc/candled/tunnel_key
+    sudo chown candled /etc/candled/tunnel_key
+    ssh-keyscan -p 22 box.example.org | sudo tee /etc/candled/tunnel_known_hosts
+
+Check that what ssh-keyscan saw is the box: compare  ssh-keygen -lf /etc/candled/tunnel_known_hosts  with
+ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub  run ON THE BOX.
+A box too old for ed25519 (OpenSSH before 6.5) needs  -t rsa -b 4096  here and the SSH_EXTRA line of 4.4.
+
+4.3  On the box (as root there; without root see 4.8): a user for the tunnel that can do nothing else.
+
+    useradd --create-home --shell /bin/sh tunnel
+    mkdir -p ~tunnel/.ssh
+    chmod 700 ~tunnel/.ssh
+
+(If sshd later refuses the key and its log says the account is locked, give it a password that nobody can type:
+usermod -p '*' tunnel.)
+
+Put ONE line in ~tunnel/.ssh/authorized_keys: these options, a space, and the contents of
+/etc/candled/tunnel_key.pub from home.
+
+    restrict,port-forwarding,permitlisten="0.0.0.0:8768",command="/bin/false"
+
+permitlisten needs OpenSSH 7.8 or later; leave it out on an older one.  Before OpenSSH 7.2 there is no
+"restrict" either; use:  no-agent-forwarding,no-X11-forwarding,no-pty,command="/bin/false"
+
+    chown -R tunnel:tunnel ~tunnel/.ssh
+    chmod 600 ~tunnel/.ssh/authorized_keys
+
+In /etc/ssh/sshd_config, the first two lines among the general settings and the Match block at the END of the file:
+
+    ClientAliveInterval 15
+    ClientAliveCountMax 3
+
+    Match User tunnel
+        GatewayPorts clientspecified
+        AllowTcpForwarding remote
+
+(ClientAlive... matters: when home's address changes, the old session holds port 8768 until the box notices it
+is dead, and the new tunnel cannot start until then.  AllowTcpForwarding "remote" needs OpenSSH 6.2; before that
+say "yes".)
+
+    sshd -t && systemctl reload ssh               # or: sshd -t && service sshd reload
+
+Then allow TCP 8768 in the box's firewall (and in the provider's, if it has one).
+
+4.4  On home: the tunnel, as a service.  The examples are installed in $(datadir)/doc/wincan/examples
+(/usr/local/share/doc/wincan/examples), and are in contrib/ of the sources:
+
+    sudo cp contrib/candled-tunnel.service /etc/systemd/system/
+    sudo cp contrib/tunnel.env /etc/candled/
+    sudo editor /etc/candled/tunnel.env           # BOX=tunnel@box.example.org, the ports
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now candled-tunnel
+    journalctl -u candled-tunnel -n 20
+
+An old box whose ssh speaks only ssh-rsa: set in tunnel.env
+    SSH_EXTRA=-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedKeyTypes=+ssh-rsa
+
+On the box,  ss -ltn  (or netstat -ltn) must now show 0.0.0.0:8768.  If it shows 127.0.0.1:8768, GatewayPorts did
+not take effect (4.3).
+
+Without systemd (WSL2 without it, OpenRC), run the same command in a loop, as the candled user, from whatever
+starts things at boot:
+
+    while :; do
+        ssh -N -F /dev/null -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 -o UserKnownHostsFile=/etc/candled/tunnel_known_hosts \
+            -i /etc/candled/tunnel_key -R 0.0.0.0:8768:127.0.0.1:8768 tunnel@box.example.org
+        sleep 5
+    done
+
+4.5  On home: a key for each wincan.  Each computer gets its own, so one can be shut out alone.
+
+    With the system install (keys in /etc/candled/light-keys, which only root writes):
+
+        (umask 077; sudo candled --light-new-key laptop > laptop.key)
+
+    With the --user install:
+
+        (umask 077; ~/.local/sbin/candled --light-new-key laptop > laptop.key)
+
+Take laptop.key to the Windows computer by a way that does not pass through the box, on your home network or on a
+USB stick:
+
+    scp me@home:laptop.key .                      # on the laptop, in PowerShell
+    ssh me@home rm laptop.key                     # then remove the copy on home
+
+(From a root login or a --user install it can be one line:
+    ssh me@home .local/sbin/candled --light-new-key laptop > laptop.key
+PowerShell 5 writes such a file as UTF-16; wincan reads that too.)
+
+The file IS the key.  Do not mail it, and never leave it on the box.
+
+The other way round, if you prefer the key to start on the Windows computer (close wincan first):
+
+    .\wincan.exe --light-new-key laptop | ssh root@home candled --light-add-key -
+    .\wincan.exe --server light://box.example.org:8768
+
+4.6  Now do section 3.2 on the laptop.
+
+4.7  Check.  On home,  journalctl -u candled -f  shows "light link: laptop connected" when wincan starts.  To shut
+a computer out, delete its line from /etc/candled/light-keys: it is cut off at its next request, with no restart.
+
+4.8  Without root on the box.  Then sshd will not listen on a public address for you.  Let it listen on the
+loopback and let socat on the box carry the public port to it.  In tunnel.env on home:
+
+    PUBLIC_BIND=127.0.0.1
+    PUBLIC_PORT=8769
+
+(permitlisten, if used, is then "127.0.0.1:8769"), and on the box, now and from your crontab at boot:
+
+    socat TCP-LISTEN:8768,fork,reuseaddr TCP:127.0.0.1:8769 &
+    @reboot socat TCP-LISTEN:8768,fork,reuseaddr TCP:127.0.0.1:8769        # the crontab line
+
+4.9  What the box can do.  It cannot read or change anything: the two ends encrypt between themselves, and a
+changed, repeated or reordered record is refused.  It does see who connects, when and how much, and can of course
+stop carrying.  Anyone can open the port; nothing is answered without a key, but someone who keeps opening
+connections can keep others waiting.  Both clocks must be right to about half a minute (NTP, or Windows' own time
+sync).
+
+
+5. The relay: through a second candled on a public server
+--------------------------------------------------------
+
+5.1  On the public server: install candled as in section 2, then make it a relay.  In /etc/candled.conf:
+
+    relay-server yes
+    listen *
+    tunnel-authorized "/etc/candled/tunnel-authorized"
+
+Allow TCP 8766 in its firewall.  Note its fingerprint:  sudo candled --fingerprint
+
+5.2  On home: note home's fingerprint (sudo candled --fingerprint), and add to /etc/candled.conf:
+
+    relay "relay.example.org:8766"
+    relay-pin "SHA256:..."                        # the RELAY's fingerprint
+
+    sudo systemctl restart candled
+
+5.3  On the public server, let home in as the source, and each wincan as a client:
+
+    sudo candled --tunnel-authorize SHA256:... --comment home       # home's fingerprint
+    sudo candled --authorize SHA256:... --comment laptop            # wincan's fingerprint (section 3.1)
+
+The running candled takes both at once.  The logs say "relay: connected to ..." at home and "relay: the candle server is connected" on the server.
+
+5.4  On the laptop: section 3.1 with -Server https://relay.example.org:8766 and the relay's fingerprint.
+
+
+6. When it does not work
+------------------------
+
+What wincan says, in its window:
+
+  cannot reach the server                the address or port is wrong, the firewall of the box or server is closed,
+                                         or nothing listens there (4.4: ss -ltn on the box)
+  no answer from the server              something took the connection and said nothing: socat is up but the tunnel
+                                         is not, or candled has no light-listen
+  the server does not accept this key    (light link) the key is not in light-keys, or was replaced: make another (4.5)
+  the server refused this key            (TLS) not authorized: candled's log names the fingerprint to authorize
+                                         (light link) the key was removed
+  this computer's clock is N s off       set the clock; N is how far it is from home's
+  no key: wincan --light-import FILE     the server is light:// and no key has been imported
+  the server's certificate has changed   candled made a new certificate: remove server_pin from wincan.ini if so
+  the connection to the server was lost  it will try again by itself
+
+candled's log says each refusal (journalctl -u candled).  The tunnel's troubles are in journalctl -u candled-tunnel:
+"remote port forwarding failed" means the box would not give the port (GatewayPorts or permitlisten, or an old
+session still holds it: 4.3).
+
+
+7. Building, packaging and removing
+-----------------------------------
+
+configure options of note:  --prefix, --sysconfdir (default /usr/local/etc; the packages use /etc),
+--localstatedir, --with-systemdsystemunitdir.  make install puts a sample candled.conf in sysconfdir if there is
+none (candledconf=FILE and candledconfdir=DIR put it and the key directory elsewhere); make uninstall removes it
+only if it is still the sample.  The usual targets: all check install install-strip uninstall installcheck dist
+distcheck clean distclean.  ./configure --help lists the rest (the standard GNU options: --bindir, --mandir,
+DESTDIR for a staged install, VPATH builds, and so on).
+
+A checkout of the repository builds the same way: configure is committed (./bootstrap remakes it; HACKING).
 
 On Debian and Ubuntu there is a package:  dpkg-buildpackage -us -uc -b  makes wincan_*.deb: the server, and the
 Windows files with their installer (for WSL2).  contrib/wincan.spec (RPM) and contrib/APKBUILD (Alpine) are
 written but not tested.
 
-configure options of note:  --prefix, --sysconfdir (default /usr/local/etc; the packages use /etc), --localstatedir,
---with-systemdsystemunitdir=DIR (install the unit there), --disable-windows (do not build wincan.exe), WINCC=...
-(the MinGW-w64 compiler).  make install installs candled.conf in sysconfdir if there is none (make install candledconf=FILE
-candledconfdir=DIR puts it and the key directory elsewhere); make uninstall removes it only if it is still the sample.  The usual targets: all check install install-strip uninstall installcheck dist
-distcheck clean distclean.  ./configure --help lists the rest (the standard GNU options: --bindir, --mandir, DESTDIR
-for a staged install, VPATH builds, and so on).
-
-A checkout of the repository builds the same way: configure is committed (./bootstrap remakes it; HACKING).
-
-The window, on Windows
-----------------------
-Unpack the Windows zip of the release (wincan.exe, install.ps1, uninstall.ps1, install.cmd).  You do not need the
-installer: run wincan.exe.  The first time it asks where the candles come from, offers to make this computer's key
-(one Yes or No) and puts   candled --authorize SHA256:...   on the clipboard for the server's administrator.
-
-The installer adds the Start Menu entry and Win+R, and can do the same things up front.  In PowerShell:
-
-    powershell -ExecutionPolicy Bypass -File install.ps1 -Server https://HOST:8766 -ServerPin SHA256:... -Launch
-
--Server and -ServerPin come from the server's administrator (the installer of candled prints them).  The installer
-makes this computer's key and prints its fingerprint; the administrator runs   candled --authorize SHA256:...   and
-wincan connects.  No administrator rights are needed on Windows.  Start wincan from the Start Menu or with Win+R
-"wincan".  -DryRun says what the installer would do.  Remove with uninstall.ps1.
-
-wincan.exe is also built by make on a system with MinGW-w64 and installed in $(datadir)/wincan/windows beside the
-installer, so that on WSL2 the installer can be run from Linux:
-
-    powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w /usr/local/share/wincan/windows/install.ps1)" -Server https://localhost:8766
-
-WSL2: a candled in WSL2 that listens on 127.0.0.1 is reached from Windows as localhost (WSL2's default).
+Removing:  sudo sh linux/install-candled.sh --uninstall  (--purge: the configuration, keys and data too); on
+Windows, uninstall.ps1 (-Purge).  A tunnel service is removed with  systemctl disable --now candled-tunnel  and
+deleting its two files; on the box, delete the tunnel user.

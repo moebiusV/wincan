@@ -1,3 +1,8 @@
+2026-12-21  David Walther
+
+	The light link, for a public box that has only sshd: src/light.h, src/light_srv.c, src/wincan_light.c, grammars/light-keys.hbnf,
+	tests/test_light.c, tests/test_light.sh, contrib/candled-tunnel.service; INSTALL rewritten to walk through every setup.
+
 2026-11-20  Initial version.
 2026-11-20  Keep-alive connections; the window caches what it fetched and resolves the server once; /pairs omits stale files.
 2026-11-20  The window is 300x175; q quits as well as x.

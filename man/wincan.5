@@ -2,7 +2,7 @@
 .SH NAME
 wincan.ini \- settings of wincan
 .SH DESCRIPTION
-.B %APPDATA%\\wincan\\wincan.ini
+.B %APPDATA%\ewincan\ewincan.ini
 is a Windows INI file that the program writes when the window is moved and at exit.  It can be edited while the program is not running.
 .SS [wincan]
 .TP
@@ -15,6 +15,10 @@ the connection is encrypted and wincan proves who it is with the key named by
 plain
 .I HOST:PORT
 is plain HTTP, for a loopback address.
+.BI light:// HOST:PORT
+is the light link (wincan(1)), with the key in
+.B lightkey.dat
+beside this file; its default port is 8768.
 .TP
 .B client_cert
 the SHA\-1 thumbprint (40 hexadecimal digits) of the certificate in the user's personal certificate store (CurrentUser\\My) that wincan shows to an https:// server.  The Windows installer makes the key and writes this; for a key made by hand, in PowerShell:

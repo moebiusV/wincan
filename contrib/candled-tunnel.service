@@ -1,0 +1,26 @@
+# A systemd unit for the light link's tunnel: it carries a port of a box that has only sshd to the light link of the candled on this machine
+# (candled(8), THE LIGHT LINK; INSTALL has the whole walk-through).  Copy it to /etc/systemd/system/, copy tunnel.env to /etc/candled/, then
+#     systemctl daemon-reload && systemctl enable --now candled-tunnel
+[Unit]
+Description=ssh -R: the light link of candled, carried to a public box
+Documentation=man:candled(8)
+After=network-online.target candled.service
+Wants=network-online.target
+# keep trying for as long as it takes
+StartLimitIntervalSec=0
+
+[Service]
+User=candled
+EnvironmentFile=/etc/candled/tunnel.env
+ExecStart=/usr/bin/ssh -N -F /dev/null -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+    -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/candled/tunnel_known_hosts -i /etc/candled/tunnel_key \
+    $SSH_EXTRA -p ${BOX_SSH_PORT} -R ${PUBLIC_BIND}:${PUBLIC_PORT}:127.0.0.1:${LIGHT_PORT} ${BOX}
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
