@@ -13,15 +13,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <openssl/ssl.h>
+#include "frames.h"
 
-/* ---- the frames of the tunnel: type (1 byte), id (4 bytes, big endian), payload length (4 bytes, big endian), payload ---- */
-#define RELAY_HDR          9
-#define RELAY_MAX_PAYLOAD  (1 << 20)
-enum { RELAY_REQ = 1,           /* relay to home: a client's request, as HTTP text (the head, to the blank line); id names it */
-       RELAY_RESP = 2,          /* home to relay: the answer to request id, the whole HTTP response */
-       RELAY_PING = 3,          /* home to relay, every few seconds: proves that the tunnel is alive */
-       RELAY_PONG = 4 };        /* relay to home: the answer to a ping */
-
+/* ---- the frames of the tunnel: frames.h ---- */
 void relay_hdr_put(unsigned char h[RELAY_HDR], int type, uint32_t id, uint32_t len);
 int  relay_hdr_get(const unsigned char h[RELAY_HDR], int *type, uint32_t *id, uint32_t *len);     /* 0, or -1 for a type or length that is not valid */
 

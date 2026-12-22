@@ -8,7 +8,7 @@
  */
 #include "light.h"
 #include "light_conf.h"
-#include "relay.h"
+#include "frames.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

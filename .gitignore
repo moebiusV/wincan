@@ -35,3 +35,4 @@ test_light
 light_client
 fuzz_light
 wincan.exe
+win-*.o
