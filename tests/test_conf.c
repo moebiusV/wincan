@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "candled_conf.h"
+#include "light_conf.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -13,10 +14,11 @@ static const char *at(const char *dir, const char *name) { snprintf(path, sizeof
 
 int main(void)
 {
-    static const char *accept[] = { "empty.conf", "minimal.conf", "full.conf", "continuation.conf", "relay.conf" };
+    static const char *accept[] = { "empty.conf", "minimal.conf", "full.conf", "continuation.conf", "relay.conf", "light.conf" };
     static const char *reject[] = { "unknown-directive.conf", "port-too-big.conf", "port-zero.conf", "bad-fingerprint.conf",
                                     "missing-argument.conf", "unterminated-string.conf", "bad-flag.conf",
-                                    "relay-no-port.conf", "relay-bad-pin.conf", "tunnel-bad-fingerprint.conf" };
+                                    "relay-no-port.conf", "relay-bad-pin.conf", "tunnel-bad-fingerprint.conf",
+                                    "light-no-port.conf", "light-port-too-big.conf" };
     struct candled_conf c;
     size_t i;
     sd = getenv("srcdir"); if (!sd) sd = ".";
@@ -31,6 +33,24 @@ int main(void)
         fprintf(stderr, "(expected error) ");
         CHECK(candled_conf_parse(at("reject", reject[i]), &c) == -1, "%s should be refused", reject[i]);
         candled_conf_free(&c);
+    }
+
+    {
+        static const char *bad[] = { "short-secret.keys", "bad-id.keys", "twice.keys", "bad-name.keys", "no-rights.keys", "unknown.keys" };
+        struct light_conf k;
+        light_conf_init(&k);
+        CHECK(light_conf_parse(at("accept", "light.keys"), &k) == 0, "light.keys");
+        CHECK(k.nkeys == 2 && !strcmp(k.keys[0].name, "laptop") && !strcmp(k.keys[1].name, "desk"), "two keys");
+        CHECK(k.nkeys == 2 && k.keys[0].id[0] == 0x01 && k.keys[0].id[7] == 0xef && k.keys[0].secret[31] == 0x1f, "the key's bytes");
+        CHECK(k.nkeys == 2 && k.keys[1].id[0] == 0x11 && k.keys[1].secret[0] == 0x22, "an id and a secret of digits alone");
+        CHECK(!strcmp(k.server, "light://box.example.org:8768"), "server");
+        light_conf_free(&k);
+        for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+            light_conf_init(&k);
+            fprintf(stderr, "(expected error) ");
+            CHECK(light_conf_parse(at("reject", bad[i]), &k) == -1, "%s should be refused", bad[i]);
+            light_conf_free(&k);
+        }
     }
 
     candled_conf_init(&c);

@@ -29,6 +29,10 @@ struct candled_conf {
     size_t  ntunnel_authorize;
     char   *relay;                     /* home: HOST:PORT of the relay to dial */
     char   *relay_pin;                 /* home: the SHA-256 fingerprint of the relay's certificate */
+    char   *light_listen;              /* the address the light link listens on (candled(8), THE LIGHT LINK); NULL: no light link */
+    int     light_port;                /* 0: not set (default 8768) */
+    char   *light_keys;                /* the file of the light link's keys */
+    char   *light_public;              /* HOST:PORT that clients use, written into the key copies */
 };
 
 /* Fill in "not set" everywhere. */

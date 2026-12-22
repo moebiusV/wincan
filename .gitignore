@@ -32,4 +32,6 @@ test_go
 test_trail
 test_heat
 test_light
+light_client
+fuzz_light
 wincan.exe
